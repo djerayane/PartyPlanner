@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { TextInput } from 'react-native';
 
 import CheckInScreen from '../../app/events/[eventId]/scan';
@@ -77,6 +77,14 @@ function numberField(view: ReturnType<typeof render>) {
   );
   if (!input) throw new Error('Missing entry number input');
   return input;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((nextResolve) => {
+    resolve = nextResolve;
+  });
+  return { promise, resolve };
 }
 
 test('locks the scanner after one accepted QR and shows the successful shared result', async () => {
@@ -215,6 +223,71 @@ test('refuses a blocked QR and unlocks the scanner for the next guest', async ()
     method: 'qr',
     registrationId: nextRegistration.id,
   }]);
+});
+
+test('accepts only one blocked QR action while an override is pending', async () => {
+  const { registration, repository } = makeRepository();
+  const nextRegistration = makeRegistration(8);
+  nextRegistration.displayName = 'Benoît Durand';
+  repository.registrations.push(nextRegistration);
+  repository.blocks.push({
+    phoneE164: registration.phoneE164,
+    explanation: 'Absence non signalée',
+    sourceEventId: 'event-old',
+    blockedAt: '2026-08-17T18:15:00.000Z',
+  });
+  const attendanceWrite = deferred<void>();
+  const setAttendance = repository.setAttendance.bind(repository);
+  repository.setAttendance = async (input) => {
+    await attendanceWrite.promise;
+    return setAttendance(input);
+  };
+  const view = renderCheckIn(repository);
+
+  const camera = await view.findByTestId('camera-view');
+  const scan = camera.props.onBarcodeScanned as (event: { data: string }) => void;
+  fireEvent(camera, 'barcodeScanned', { data: makeQrPayload(registration.qrToken) });
+  expect(await view.findByText('Entrée bloquée')).toBeTruthy();
+
+  const authorize = view.getByRole('button', { name: 'Autoriser l’entrée' });
+  const refuse = view.getByRole('button', { name: 'Refuser et scanner un autre QR' });
+  const manual = view.getByRole('button', { name: 'Saisir un numéro' });
+  act(() => {
+    fireEvent.press(authorize);
+    fireEvent.press(refuse);
+    fireEvent.press(manual);
+    scan({ data: makeQrPayload(nextRegistration.qrToken) });
+  });
+
+  expect(view.getByText('Entrée bloquée')).toBeTruthy();
+  expect(view.queryByText('Benoît Durand')).toBeNull();
+  expect(repository.attendance).toHaveLength(0);
+  expect(view.getByRole('button', { name: 'Autoriser l’entrée indisponible' })
+    .props.accessibilityState.disabled).toBe(true);
+  expect(view.getByRole('button', { name: 'Refuser et scanner un autre QR indisponible' })
+    .props.accessibilityState.disabled).toBe(true);
+  expect(view.getByRole('button', { name: 'Saisir un numéro indisponible' })
+    .props.accessibilityState.disabled).toBe(true);
+
+  await act(async () => attendanceWrite.resolve());
+
+  expect(await view.findByText('Arrivée enregistrée')).toBeTruthy();
+  expect(view.getByText('Alice Martin')).toBeTruthy();
+  expect(view.queryByText('Benoît Durand')).toBeNull();
+  expect(repository.attendance).toEqual([{
+    checkedInAt: '2026-08-18T18:15:00.000Z',
+    method: 'qr',
+    registrationId: registration.id,
+  }]);
+  expect(repository.setAttendanceCalls).toBe(1);
+
+  fireEvent.press(view.getByRole('button', { name: 'Scanner un autre QR' }));
+  fireEvent(await view.findByTestId('camera-view'), 'barcodeScanned', {
+    data: makeQrPayload(nextRegistration.qrToken),
+  });
+  expect(await view.findByText('Benoît Durand')).toBeTruthy();
+  expect(view.getByText('Arrivée enregistrée')).toBeTruthy();
+  expect(repository.setAttendanceCalls).toBe(2);
 });
 
 test('reports attendance before a block added after check-in', async () => {

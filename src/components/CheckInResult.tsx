@@ -10,6 +10,7 @@ export type PresentedCheckInResult = DomainCheckInResult | {
 };
 
 interface CheckInResultProps {
+  actionDisabled?: boolean;
   actionLabel?: string;
   onAction?(): void;
   result: PresentedCheckInResult;
@@ -92,6 +93,7 @@ function presentation(
 }
 
 export function CheckInResult({
+  actionDisabled = false,
   actionLabel,
   onAction,
   result,
@@ -150,7 +152,9 @@ export function CheckInResult({
           }).format(new Date(result.checkedInAt))}
         </Text>
       ) : null}
-      {actionLabel && onAction ? <AppButton label={actionLabel} onPress={onAction} /> : null}
+      {actionLabel && onAction ? (
+        <AppButton disabled={actionDisabled} label={actionLabel} onPress={onAction} />
+      ) : null}
     </View>
   );
 }

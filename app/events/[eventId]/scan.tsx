@@ -41,43 +41,88 @@ export default function CheckInScreen() {
   const [result, setResult] = useState<PresentedCheckInResult | null>(null);
   const [lastLookup, setLastLookup] = useState<Lookup | null>(null);
   const [processing, setProcessing] = useState(false);
+  const actionLockedRef = useRef(false);
+  const resultGenerationRef = useRef(0);
   const scannerLockedRef = useRef(false);
 
-  const runLookup = async (lookup: Lookup, options: CheckInOptions = {}) => {
-    if (!services.repository || processing) return;
+  const beginAction = (): number | null => {
+    if (actionLockedRef.current) return null;
+    actionLockedRef.current = true;
+    resultGenerationRef.current += 1;
     setProcessing(true);
+    return resultGenerationRef.current;
+  };
+
+  const finishAction = (generation: number) => {
+    if (generation !== resultGenerationRef.current) return;
+    actionLockedRef.current = false;
+    setProcessing(false);
+  };
+
+  const runLookup = async (
+    lookup: Lookup,
+    generation: number,
+    options: CheckInOptions,
+  ) => {
+    if (!services.repository) {
+      finishAction(generation);
+      return;
+    }
     setLastLookup(lookup);
     try {
       const deps = { now: services.now, repository: services.repository };
       const nextResult = lookup.kind === 'qr'
         ? await checkInByQr(lookup.value, deps, { ...options, expectedEventId: eventId })
         : await checkInByNumber(eventId, lookup.value, deps, options);
+      if (generation !== resultGenerationRef.current) return;
       setResult(nextResult);
       if (nextResult.kind === 'invalid-qr') setMode('number');
     } catch {
-      setResult({ kind: 'failure' });
+      if (generation === resultGenerationRef.current) {
+        setResult({ kind: 'failure' });
+      }
     } finally {
-      setProcessing(false);
+      finishAction(generation);
     }
   };
 
+  const startLookup = (lookup: Lookup, options: CheckInOptions = {}): boolean => {
+    if (!services.repository) return false;
+    const generation = beginAction();
+    if (generation === null) return false;
+    void runLookup(lookup, generation, options);
+    return true;
+  };
+
+  const runImmediateAction = (action: () => void) => {
+    const generation = beginAction();
+    if (generation === null) return;
+    action();
+    finishAction(generation);
+  };
+
   const handleBarcode = ({ data }: { data: string }) => {
-    if (scannerLockedRef.current) return;
-    scannerLockedRef.current = true;
-    void runLookup({ kind: 'qr', value: data });
+    if (scannerLockedRef.current || actionLockedRef.current) return;
+    if (startLookup({ kind: 'qr', value: data })) {
+      scannerLockedRef.current = true;
+    }
   };
 
   const resetScanner = () => {
-    scannerLockedRef.current = false;
-    setLastLookup(null);
-    setResult(null);
+    runImmediateAction(() => {
+      scannerLockedRef.current = false;
+      setLastLookup(null);
+      setResult(null);
+    });
   };
 
   const openNumberEntry = () => {
-    setMode('number');
-    setCameraDenied(false);
-    setResult(null);
-    setLastLookup(null);
+    runImmediateAction(() => {
+      setMode('number');
+      setCameraDenied(false);
+      setResult(null);
+      setLastLookup(null);
+    });
   };
 
   const submitNumber = () => {
@@ -88,7 +133,7 @@ export default function CheckInScreen() {
       return;
     }
     setNumberError(null);
-    void runLookup({ kind: 'number', value: parsed });
+    startLookup({ kind: 'number', value: parsed });
   };
 
   const requestCamera = async () => {
@@ -101,7 +146,7 @@ export default function CheckInScreen() {
   };
 
   const overrideBlock = () => {
-    if (lastLookup) void runLookup(lastLookup, { blockOverride: true });
+    if (lastLookup) startLookup(lastLookup, { blockOverride: true });
   };
 
   if (services.status === 'loading') {
@@ -112,6 +157,7 @@ export default function CheckInScreen() {
     return (
       <Screen style={styles.centered}>
         <CheckInResult
+          actionDisabled={processing}
           actionLabel="Réessayer"
           onAction={() => setResult(null)}
           result={{ kind: 'failure' }}
@@ -126,6 +172,7 @@ export default function CheckInScreen() {
         <Text selectable style={[styles.heading, { color: theme.text }]}>Saisir un numéro</Text>
         {result ? (
           <CheckInResult
+            actionDisabled={processing}
             actionLabel={result.kind === 'blocked' ? 'Autoriser l’entrée' : undefined}
             onAction={result.kind === 'blocked' ? overrideBlock : undefined}
             result={result}
@@ -157,6 +204,7 @@ export default function CheckInScreen() {
       <Screen style={styles.centered}>
         {cameraDenied || result?.kind === 'camera-denied' ? (
           <CheckInResult
+            actionDisabled={processing}
             actionLabel="Saisir un numéro"
             onAction={openNumberEntry}
             result={{ kind: 'camera-denied' }}
@@ -180,6 +228,7 @@ export default function CheckInScreen() {
       {result ? (
         <>
           <CheckInResult
+            actionDisabled={processing}
             actionLabel={result.kind === 'blocked'
               ? 'Autoriser l’entrée'
               : result.kind === 'unknown' || result.kind === 'invalid-qr' || result.kind === 'failure'
@@ -196,10 +245,15 @@ export default function CheckInScreen() {
           {result.kind === 'blocked' ? (
             <>
               <AppButton
+                disabled={processing}
                 label="Refuser et scanner un autre QR"
                 onPress={resetScanner}
               />
-              <AppButton label="Saisir un numéro" onPress={openNumberEntry} />
+              <AppButton
+                disabled={processing}
+                label="Saisir un numéro"
+                onPress={openNumberEntry}
+              />
             </>
           ) : null}
         </>
