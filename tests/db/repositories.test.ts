@@ -1,14 +1,28 @@
 /// <reference types="node" />
 
 import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import type { SqlDatabase, SqlParameters, SqlRunResult } from '@/db/client';
+jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
+
+import {
+  openPartyPlannerDatabase,
+  type SqlDatabase,
+  type SqlParameters,
+  type SqlRunResult,
+} from '@/db/client';
 import { migrateDatabase } from '@/db/migrations';
 import { createPartyPlannerRepository } from '@/db/repositories';
 import type { CreateEventInput, CreateRegistrationInput } from '@/domain/types';
 
 class TestDatabase implements SqlDatabase {
-  private readonly database = new DatabaseSync(':memory:');
+  private readonly database: DatabaseSync;
+
+  constructor(path = ':memory:') {
+    this.database = new DatabaseSync(path);
+  }
 
   async execAsync(source: string): Promise<void> {
     this.database.exec(source);
@@ -40,6 +54,106 @@ class TestDatabase implements SqlDatabase {
 
   close(): void {
     this.database.close();
+  }
+}
+
+class FakeExpoDatabase {
+  private readonly database: DatabaseSync;
+  private closed = false;
+
+  constructor(private readonly path: string) {
+    this.database = new DatabaseSync(path);
+    this.database.exec('PRAGMA foreign_keys = OFF');
+  }
+
+  async execAsync(source: string): Promise<void> {
+    this.database.exec(source);
+  }
+
+  async runAsync(source: string, parameters: SqlParameters = []): Promise<SqlRunResult> {
+    const result = this.database.prepare(source).run(...parameters);
+    return { changes: Number(result.changes), lastInsertRowId: Number(result.lastInsertRowid) };
+  }
+
+  async getFirstAsync<T>(source: string, parameters: SqlParameters = []): Promise<T | null> {
+    return (this.database.prepare(source).get(...parameters) as T | undefined) ?? null;
+  }
+
+  async getAllAsync<T>(source: string, parameters: SqlParameters = []): Promise<T[]> {
+    return this.database.prepare(source).all(...parameters) as T[];
+  }
+
+  async withExclusiveTransactionAsync(
+    task: (database: FakeExpoDatabase) => Promise<void>,
+  ): Promise<void> {
+    const transaction = new FakeExpoDatabase(this.path);
+    transaction.database.exec('BEGIN');
+    try {
+      await task(transaction);
+      transaction.database.exec('COMMIT');
+    } catch (error) {
+      transaction.database.exec('ROLLBACK');
+      throw error;
+    } finally {
+      await transaction.closeAsync();
+    }
+  }
+
+  async closeAsync(): Promise<void> {
+    if (!this.closed) {
+      this.database.close();
+      this.closed = true;
+    }
+  }
+}
+
+class DuplicateOnUpdateDatabase implements SqlDatabase {
+  constructor(
+    private readonly delegate: SqlDatabase,
+    private readonly state = { injected: false },
+  ) {}
+
+  execAsync(source: string): Promise<void> {
+    return this.delegate.execAsync(source);
+  }
+
+  async runAsync(source: string, parameters: SqlParameters = []): Promise<SqlRunResult> {
+    if (!this.state.injected && source.includes('UPDATE registrations SET')) {
+      this.state.injected = true;
+      await this.delegate.runAsync(
+        `INSERT INTO registrations (
+          id, event_id, entry_number, phone_e164, display_name,
+          shared_contact_name, additional_guests, qr_token, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          'race-winner',
+          firstEvent.id,
+          99,
+          '+33644444444',
+          null,
+          null,
+          0,
+          'race-winner-token',
+          '2026-08-18T09:00:00.000Z',
+          '2026-08-18T09:00:00.000Z',
+        ],
+      );
+    }
+    return this.delegate.runAsync(source, parameters);
+  }
+
+  getFirstAsync<T>(source: string, parameters: SqlParameters = []): Promise<T | null> {
+    return this.delegate.getFirstAsync<T>(source, parameters);
+  }
+
+  getAllAsync<T>(source: string, parameters: SqlParameters = []): Promise<T[]> {
+    return this.delegate.getAllAsync<T>(source, parameters);
+  }
+
+  withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>): Promise<void> {
+    return this.delegate.withExclusiveTransactionAsync((transaction) =>
+      task(new DuplicateOnUpdateDatabase(transaction, this.state)),
+    );
   }
 }
 
@@ -167,5 +281,304 @@ describe('PartyPlannerRepository transactions', () => {
         [baseInput.id],
       ),
     ).resolves.toEqual({ count: 1 });
+  });
+
+  test('creates, gets, and lists event records in start-date order', async () => {
+    await expect(repo.getEvent(firstEvent.id)).resolves.toEqual(firstEvent);
+    await expect(repo.getEvent('missing-event')).resolves.toBeNull();
+    await expect(repo.listEvents()).resolves.toEqual([firstEvent, secondEvent]);
+  });
+
+  test('updates a registration and supports event, number, and QR lookups', async () => {
+    const first = await repo.createRegistration(baseInput);
+    const second = await repo.createRegistration({
+      ...baseInput,
+      id: 'r2',
+      phoneE164: '+33622222222',
+      qrToken: 'qr-token-2',
+    });
+
+    await expect(
+      repo.updateRegistration({
+        id: first.id,
+        phoneE164: '+33633333333',
+        displayName: 'Alice Martin',
+        sharedContactName: 'Alice M.',
+        additionalGuests: 2,
+        qrToken: 'qr-token-updated',
+        updatedAt: '2026-08-18T09:00:00.000Z',
+      }),
+    ).resolves.toEqual({
+      ...first,
+      phoneE164: '+33633333333',
+      displayName: 'Alice Martin',
+      sharedContactName: 'Alice M.',
+      additionalGuests: 2,
+      qrToken: 'qr-token-updated',
+      updatedAt: '2026-08-18T09:00:00.000Z',
+    });
+    await expect(repo.listRegistrations(firstEvent.id)).resolves.toEqual([
+      {
+        ...first,
+        phoneE164: '+33633333333',
+        displayName: 'Alice Martin',
+        sharedContactName: 'Alice M.',
+        additionalGuests: 2,
+        qrToken: 'qr-token-updated',
+        updatedAt: '2026-08-18T09:00:00.000Z',
+      },
+      second,
+    ]);
+    await expect(repo.findRegistrationByNumber(firstEvent.id, 2)).resolves.toEqual(second);
+    await expect(repo.findRegistrationByNumber(firstEvent.id, 99)).resolves.toBeNull();
+    await expect(repo.findRegistrationByQrToken('qr-token-updated')).resolves.toEqual({
+      ...first,
+      phoneE164: '+33633333333',
+      displayName: 'Alice Martin',
+      sharedContactName: 'Alice M.',
+      additionalGuests: 2,
+      qrToken: 'qr-token-updated',
+      updatedAt: '2026-08-18T09:00:00.000Z',
+    });
+    await expect(repo.findRegistrationByQrToken('missing-token')).resolves.toBeNull();
+  });
+
+  test('maps an update unique-conflict loser to the existing registration id atomically', async () => {
+    await repo.createRegistration(baseInput);
+    const raceRepository = createPartyPlannerRepository(new DuplicateOnUpdateDatabase(database));
+
+    await expect(
+      raceRepository.updateRegistration({
+        id: baseInput.id,
+        phoneE164: '+33644444444',
+        displayName: 'Alice',
+        sharedContactName: null,
+        additionalGuests: 0,
+        qrToken: baseInput.qrToken,
+        updatedAt: '2026-08-18T09:00:00.000Z',
+      }),
+    ).rejects.toEqual({
+      code: 'DUPLICATE_REGISTRATION',
+      registrationId: 'race-winner',
+    });
+  });
+
+  test('returns typed not-found errors for missing mutable records', async () => {
+    await expect(
+      repo.updateRegistration({
+        id: 'missing-registration',
+        phoneE164: '+33699999999',
+        displayName: null,
+        sharedContactName: null,
+        additionalGuests: 0,
+        qrToken: 'missing-qr',
+        updatedAt: '2026-08-18T09:00:00.000Z',
+      }),
+    ).rejects.toEqual({ code: 'NOT_FOUND' });
+    await expect(repo.deleteRegistration('missing-registration')).rejects.toEqual({
+      code: 'NOT_FOUND',
+    });
+    await expect(
+      repo.setAttendance({
+        registrationId: 'missing-registration',
+        checkedInAt: '2026-09-12T18:30:00.000Z',
+        method: 'qr',
+      }),
+    ).rejects.toEqual({ code: 'NOT_FOUND' });
+    await expect(repo.removeBlock('+33699999999')).rejects.toEqual({ code: 'NOT_FOUND' });
+  });
+
+  test('clears attendance so a later check-in becomes the active record', async () => {
+    await repo.createRegistration(baseInput);
+    await repo.setAttendance({
+      registrationId: baseInput.id,
+      checkedInAt: '2026-09-12T18:25:00.000Z',
+      method: 'qr',
+    });
+
+    await repo.clearAttendance(baseInput.id);
+
+    await expect(
+      repo.setAttendance({
+        registrationId: baseInput.id,
+        checkedInAt: '2026-09-12T18:30:00.000Z',
+        method: 'entry_number',
+      }),
+    ).resolves.toEqual({
+      registrationId: baseInput.id,
+      checkedInAt: '2026-09-12T18:30:00.000Z',
+      method: 'entry_number',
+    });
+  });
+
+  test('upserts, lists, and removes blocked phones', async () => {
+    await expect(
+      repo.upsertBlocks([
+        {
+          phoneE164: '+33611111111',
+          explanation: 'Absent sans prévenir',
+          sourceEventId: firstEvent.id,
+          blockedAt: '2026-09-13T08:00:00.000Z',
+        },
+        {
+          phoneE164: '+33622222222',
+          explanation: null,
+          sourceEventId: null,
+          blockedAt: '2026-09-13T09:00:00.000Z',
+        },
+      ]),
+    ).resolves.toHaveLength(2);
+    await expect(
+      repo.upsertBlocks([
+        {
+          phoneE164: '+33611111111',
+          explanation: 'Explication corrigée',
+          sourceEventId: secondEvent.id,
+          blockedAt: '2026-09-13T10:00:00.000Z',
+        },
+      ]),
+    ).resolves.toEqual([
+      {
+        phoneE164: '+33611111111',
+        explanation: 'Explication corrigée',
+        sourceEventId: secondEvent.id,
+        blockedAt: '2026-09-13T10:00:00.000Z',
+      },
+    ]);
+    await expect(repo.listBlocks()).resolves.toEqual([
+      {
+        phoneE164: '+33611111111',
+        explanation: 'Explication corrigée',
+        sourceEventId: secondEvent.id,
+        blockedAt: '2026-09-13T10:00:00.000Z',
+      },
+      {
+        phoneE164: '+33622222222',
+        explanation: null,
+        sourceEventId: null,
+        blockedAt: '2026-09-13T09:00:00.000Z',
+      },
+    ]);
+
+    await repo.removeBlock('+33611111111');
+
+    await expect(repo.listBlocks()).resolves.toEqual([
+      {
+        phoneE164: '+33622222222',
+        explanation: null,
+        sourceEventId: null,
+        blockedAt: '2026-09-13T09:00:00.000Z',
+      },
+    ]);
+  });
+
+  test('reads defaults and persists partial settings updates including nullable values', async () => {
+    await expect(repo.getSettings()).resolves.toEqual({
+      defaultCountry: 'FR',
+      contactLookupEnabled: false,
+      invitationMessageTemplate: '',
+      blockExplanationMessageTemplate: '',
+      backupFolderUri: null,
+      lastSuccessfulBackupAt: null,
+      backupStatus: 'disabled',
+    });
+
+    await expect(
+      repo.updateSettings({
+        defaultCountry: 'BE',
+        contactLookupEnabled: true,
+        invitationMessageTemplate: 'Invitation {eventName}',
+        blockExplanationMessageTemplate: 'Message de blocage',
+        backupFolderUri: 'content://drive/folder',
+        lastSuccessfulBackupAt: '2026-08-18T11:00:00.000Z',
+        backupStatus: 'up_to_date',
+      }),
+    ).resolves.toEqual({
+      defaultCountry: 'BE',
+      contactLookupEnabled: true,
+      invitationMessageTemplate: 'Invitation {eventName}',
+      blockExplanationMessageTemplate: 'Message de blocage',
+      backupFolderUri: 'content://drive/folder',
+      lastSuccessfulBackupAt: '2026-08-18T11:00:00.000Z',
+      backupStatus: 'up_to_date',
+    });
+    await expect(
+      repo.updateSettings({ backupFolderUri: null, lastSuccessfulBackupAt: null }),
+    ).resolves.toMatchObject({ backupFolderUri: null, lastSuccessfulBackupAt: null });
+  });
+
+  test('can run migration repeatedly without changing existing records', async () => {
+    await repo.createRegistration(baseInput);
+
+    await migrateDatabase(database);
+
+    await expect(repo.getEvent(firstEvent.id)).resolves.toEqual(firstEvent);
+    await expect(repo.listRegistrations(firstEvent.id)).resolves.toHaveLength(1);
+  });
+});
+
+describe('PartyPlannerRepository persistence', () => {
+  test('preserves records after a file-backed database is closed and reopened', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'partyplanner-db-'));
+    const path = join(directory, 'partyplanner.sqlite');
+    try {
+      const firstDatabase = new TestDatabase(path);
+      await migrateDatabase(firstDatabase);
+      const firstRepository = createPartyPlannerRepository(firstDatabase);
+      await firstRepository.createEvent(firstEvent);
+      await firstRepository.createRegistration(baseInput);
+      firstDatabase.close();
+
+      const reopenedDatabase = new TestDatabase(path);
+      await migrateDatabase(reopenedDatabase);
+      const reopenedRepository = createPartyPlannerRepository(reopenedDatabase);
+      await expect(reopenedRepository.getEvent(firstEvent.id)).resolves.toEqual(firstEvent);
+      await expect(reopenedRepository.listRegistrations(firstEvent.id)).resolves.toEqual([
+        { ...baseInput, entryNumber: 1 },
+      ]);
+      reopenedDatabase.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('enforces foreign keys on the separate transaction connection', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'partyplanner-fk-'));
+    const path = join(directory, 'partyplanner.sqlite');
+    const connections: FakeExpoDatabase[] = [];
+    const { openDatabaseAsync } = jest.requireMock('expo-sqlite') as {
+      openDatabaseAsync: jest.Mock;
+    };
+    openDatabaseAsync.mockImplementation(async () => {
+      const connection = new FakeExpoDatabase(path);
+      connections.push(connection);
+      return connection;
+    });
+
+    try {
+      const expoDatabase = await openPartyPlannerDatabase('partyplanner.sqlite');
+      await migrateDatabase(expoDatabase);
+      const expoRepository = createPartyPlannerRepository(expoDatabase);
+      await expoRepository.createEvent(firstEvent);
+
+      await expect(
+        expoRepository.upsertBlocks([
+          {
+            phoneE164: '+33655555555',
+            explanation: null,
+            sourceEventId: 'missing-event',
+            blockedAt: '2026-09-13T10:00:00.000Z',
+          },
+        ]),
+      ).rejects.toEqual({
+        code: 'CONSTRAINT',
+        message: 'Unable to update blocked phones',
+      });
+      await expect(expoRepository.listBlocks()).resolves.toEqual([]);
+    } finally {
+      await Promise.all(connections.map((connection) => connection.closeAsync()));
+      openDatabaseAsync.mockReset();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

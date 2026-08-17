@@ -296,40 +296,67 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
     },
 
     async updateRegistration(input) {
-      const current = await getRegistrationById(input.id);
-      if (!current) throw notFound();
-
-      const duplicate = await database.getFirstAsync<RegistrationIdRow>(
-        'SELECT id FROM registrations WHERE event_id = ? AND phone_e164 = ? AND id <> ?',
-        [current.eventId, input.phoneE164, input.id],
-      );
-      if (duplicate) {
-        throw {
-          code: 'DUPLICATE_REGISTRATION',
-          registrationId: duplicate.id,
-        } satisfies RepositoryError;
-      }
-
+      let registration: RegistrationRecord | null = null;
       try {
-        await database.runAsync(
-          `UPDATE registrations SET
-            phone_e164 = ?, display_name = ?, shared_contact_name = ?,
-            additional_guests = ?, qr_token = ?, updated_at = ?
-          WHERE id = ?`,
-          [
-            input.phoneE164,
-            input.displayName,
-            input.sharedContactName,
-            input.additionalGuests,
-            input.qrToken,
-            input.updatedAt,
-            input.id,
-          ],
-        );
-      } catch {
+        await database.withExclusiveTransactionAsync(async (transaction) => {
+          const current = await transaction.getFirstAsync<RegistrationRow>(
+            `SELECT ${REGISTRATION_COLUMNS} FROM registrations WHERE id = ?`,
+            [input.id],
+          );
+          if (!current) throw notFound();
+
+          const duplicate = await transaction.getFirstAsync<RegistrationIdRow>(
+            'SELECT id FROM registrations WHERE event_id = ? AND phone_e164 = ? AND id <> ?',
+            [current.event_id, input.phoneE164, input.id],
+          );
+          if (duplicate) {
+            throw {
+              code: 'DUPLICATE_REGISTRATION',
+              registrationId: duplicate.id,
+            } satisfies RepositoryError;
+          }
+
+          try {
+            await transaction.runAsync(
+              `UPDATE registrations SET
+                phone_e164 = ?, display_name = ?, shared_contact_name = ?,
+                additional_guests = ?, qr_token = ?, updated_at = ?
+              WHERE id = ?`,
+              [
+                input.phoneE164,
+                input.displayName,
+                input.sharedContactName,
+                input.additionalGuests,
+                input.qrToken,
+                input.updatedAt,
+                input.id,
+              ],
+            );
+          } catch {
+            const winner = await transaction.getFirstAsync<RegistrationIdRow>(
+              'SELECT id FROM registrations WHERE event_id = ? AND phone_e164 = ? AND id <> ?',
+              [current.event_id, input.phoneE164, input.id],
+            );
+            if (winner) {
+              throw {
+                code: 'DUPLICATE_REGISTRATION',
+                registrationId: winner.id,
+              } satisfies RepositoryError;
+            }
+            throw constraint('Unable to update registration');
+          }
+
+          const row = await transaction.getFirstAsync<RegistrationRow>(
+            `SELECT ${REGISTRATION_COLUMNS} FROM registrations WHERE id = ?`,
+            [input.id],
+          );
+          if (!row) throw notFound();
+          registration = mapRegistration(row);
+        });
+      } catch (error) {
+        if (isRepositoryError(error)) throw error;
         throw constraint('Unable to update registration');
       }
-      const registration = await getRegistrationById(input.id);
       if (!registration) throw notFound();
       return registration;
     },

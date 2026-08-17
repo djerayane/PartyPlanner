@@ -18,7 +18,10 @@ export interface SqlDatabase {
 
 export const PARTYPLANNER_DATABASE_NAME = 'partyplanner.db';
 
-function adaptExpoDatabase(database: SQLiteDatabase): SqlDatabase {
+function adaptExpoDatabase(
+  database: SQLiteDatabase,
+  openTransactionConnection: () => Promise<SQLiteDatabase>,
+): SqlDatabase {
   return {
     execAsync: (source) => database.execAsync(source),
     runAsync: async (source, parameters = []) => {
@@ -27,8 +30,29 @@ function adaptExpoDatabase(database: SQLiteDatabase): SqlDatabase {
     },
     getFirstAsync: (source, parameters = []) => database.getFirstAsync(source, parameters),
     getAllAsync: (source, parameters = []) => database.getAllAsync(source, parameters),
-    withExclusiveTransactionAsync: (task) =>
-      database.withExclusiveTransactionAsync((transaction) => task(adaptExpoDatabase(transaction))),
+    withExclusiveTransactionAsync: async (task) => {
+      const transaction = await openTransactionConnection();
+      let began = false;
+      try {
+        await transaction.execAsync('PRAGMA foreign_keys = ON');
+        await transaction.execAsync('BEGIN EXCLUSIVE');
+        began = true;
+        await task(adaptExpoDatabase(transaction, openTransactionConnection));
+        await transaction.execAsync('COMMIT');
+        began = false;
+      } catch (error) {
+        if (began) {
+          try {
+            await transaction.execAsync('ROLLBACK');
+          } catch {
+            // Preserve the repository error that caused the rollback.
+          }
+        }
+        throw error;
+      } finally {
+        await transaction.closeAsync();
+      }
+    },
   };
 }
 
@@ -37,5 +61,7 @@ export async function openPartyPlannerDatabase(
 ): Promise<SqlDatabase> {
   const database = await openDatabaseAsync(databaseName);
   await database.execAsync('PRAGMA foreign_keys = ON');
-  return adaptExpoDatabase(database);
+  const openTransactionConnection = () =>
+    openDatabaseAsync(databaseName, { useNewConnection: true });
+  return adaptExpoDatabase(database, openTransactionConnection);
 }
