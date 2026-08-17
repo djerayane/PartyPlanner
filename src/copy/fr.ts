@@ -11,6 +11,10 @@ export const fr = {
   initialization: {
     errorTitle: "Impossible d'initialiser PartyPlanner.",
   },
+  sharing: {
+    chooseEvent: 'Choisissez un événement',
+    choosePhone: 'Choisissez un numéro',
+  },
   home: {
     emptyTitle: 'Aucun événement pour le moment',
     createEvent: 'Créer un événement',

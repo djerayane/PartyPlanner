@@ -1,16 +1,33 @@
-import { render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { RootNavigator } from '../../app/_layout';
 import { AppServicesProvider } from '@/state/appServices';
 
-import { completedSettings, firstRunSettings, TestRepository } from './test-repository';
+import {
+  completedSettings,
+  firstRunSettings,
+  makeEvent,
+  TestRepository,
+} from './test-repository';
 
 let mockPathname = '/';
 const mockReplace = jest.fn();
+const mockPush = jest.fn();
+const mockGetInitialShare = jest.fn();
+const mockClearInitialShare = jest.fn();
+const mockAddIncomingShareListener = jest.fn();
+let incomingShareListener: ((payload: { text?: string; mimeType?: string }) => void) | undefined;
 
 jest.mock('expo-router', () => ({
   usePathname: () => mockPathname,
-  useRouter: () => ({ replace: mockReplace }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace }),
+}));
+
+jest.mock('@/sharing/incomingShare', () => ({
+  getInitialShare: () => mockGetInitialShare(),
+  clearInitialShare: () => mockClearInitialShare(),
+  addIncomingShareListener: (listener: typeof incomingShareListener) =>
+    mockAddIncomingShareListener(listener),
 }));
 
 jest.mock('expo-router/stack', () => {
@@ -26,6 +43,14 @@ jest.mock('expo-router/stack', () => {
 beforeEach(() => {
   mockPathname = '/';
   mockReplace.mockClear();
+  mockPush.mockClear();
+  mockGetInitialShare.mockReset().mockResolvedValue(null);
+  mockClearInitialShare.mockReset().mockResolvedValue(undefined);
+  incomingShareListener = undefined;
+  mockAddIncomingShareListener.mockReset().mockImplementation((listener) => {
+    incomingShareListener = listener;
+    return { remove: jest.fn() };
+  });
 });
 
 it.each(['/', '/events/new', '/events/event-7'])(
@@ -80,4 +105,88 @@ it('renders the home-list skeleton while the real root initialization is pending
   expect(view.getByText('Chargement des événements')).toBeTruthy();
   expect(view.getAllByLabelText('Chargement des événements')).toHaveLength(2);
   expect(view.queryByText('Chargement en cours')).toBeNull();
+});
+
+it('routes a cold-start share to the only upcoming event before clearing it', async () => {
+  mockGetInitialShare.mockResolvedValue({
+    mimeType: 'text/plain',
+    text: 'Téléphone : 06 12 34 56 78',
+  });
+  const repository = new TestRepository({ events: [makeEvent()] });
+  render(
+    <AppServicesProvider initialize={async () => repository}>
+      <RootNavigator />
+    </AppServicesProvider>,
+  );
+
+  await waitFor(() => expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/events/[eventId]/register',
+    params: { eventId: 'event-1', sharedPhone: '+33612345678' },
+  }));
+  await waitFor(() => expect(mockClearInitialShare).toHaveBeenCalledTimes(1));
+  expect(mockPush.mock.invocationCallOrder[0]).toBeLessThan(
+    mockClearInitialShare.mock.invocationCallOrder[0],
+  );
+});
+
+it('asks for an event and then a phone when a warm share has several choices', async () => {
+  const repository = new TestRepository({
+    events: [
+      makeEvent({ id: 'event-1', name: 'Fête du quartier' }),
+      makeEvent({ id: 'event-2', name: 'Anniversaire' }),
+    ],
+  });
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <RootNavigator />
+    </AppServicesProvider>,
+  );
+  await waitFor(() => expect(incomingShareListener).toBeDefined());
+
+  act(() => incomingShareListener?.({
+    mimeType: 'text/x-vcard',
+    text: [
+      'BEGIN:VCARD',
+      'FN:Camille Dupont',
+      'TEL:06 12 34 56 78',
+      'TEL:07 11 22 33 44',
+      'END:VCARD',
+    ].join('\n'),
+  }));
+
+  expect(await view.findByText('Choisissez un événement')).toBeTruthy();
+  fireEvent.press(view.getByRole('button', { name: 'Anniversaire' }));
+  expect(await view.findByText('Choisissez un numéro')).toBeTruthy();
+  fireEvent.press(view.getByRole('button', { name: '+33711223344' }));
+
+  await waitFor(() => expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/events/[eventId]/register',
+    params: {
+      eventId: 'event-2',
+      sharedName: 'Camille Dupont',
+      sharedPhone: '+33711223344',
+    },
+  }));
+  await waitFor(() => expect(mockClearInitialShare).toHaveBeenCalledTimes(1));
+});
+
+it('opens the paste-ready registration form when a warm share has no phone', async () => {
+  const repository = new TestRepository({ events: [makeEvent()] });
+  render(
+    <AppServicesProvider initialize={async () => repository}>
+      <RootNavigator />
+    </AppServicesProvider>,
+  );
+  await waitFor(() => expect(incomingShareListener).toBeDefined());
+
+  act(() => incomingShareListener?.({
+    mimeType: 'text/plain',
+    text: 'Je vous envoie le contact dans un prochain message.',
+  }));
+
+  await waitFor(() => expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/events/[eventId]/register',
+    params: { eventId: 'event-1' },
+  }));
+  await waitFor(() => expect(mockClearInitialShare).toHaveBeenCalledTimes(1));
 });

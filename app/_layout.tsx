@@ -1,13 +1,146 @@
 import { usePathname, useRouter } from 'expo-router';
 import { Stack } from 'expo-router/stack';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
 import { HomeSkeleton } from '@/components/HomeSkeleton';
 import { Screen } from '@/components/Screen';
 import { StatePanel } from '@/components/StatePanel';
 import { fr } from '@/copy/fr';
-import { AppServicesProvider, useAppServices } from '@/state/appServices';
+import {
+  AppServicesProvider,
+  useAppServices,
+  useUpcomingEvents,
+} from '@/state/appServices';
+import {
+  addIncomingShareListener,
+  clearInitialShare,
+  getInitialShare,
+} from '@/sharing/incomingShare';
+import {
+  parseSharePayload,
+  type IncomingSharePayload,
+  type RawIncomingSharePayload,
+} from '@/sharing/sharePayload';
+import type { CountryCode } from '@/domain/phone';
+import { useAppTheme } from '@/theme/tokens';
+
+function IncomingShareCoordinator() {
+  const services = useAppServices();
+  const events = useUpcomingEvents();
+  const router = useRouter();
+  const theme = useAppTheme();
+  const [pendingShare, setPendingShare] = useState<IncomingSharePayload | null>(null);
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const [selectedPhone, setSelectedPhone] = useState<string | null>(null);
+  const defaultCountry = (services.settings?.defaultCountry ?? 'FR') as CountryCode;
+  const sharingEnabled = services.status === 'ready' && services.onboardingComplete;
+
+  useEffect(() => {
+    if (!sharingEnabled) return;
+    let active = true;
+    let receivedLiveShare = false;
+    const receive = (payload: RawIncomingSharePayload) => {
+      if (!active) return;
+      receivedLiveShare = true;
+      setPendingShare(parseSharePayload(payload, defaultCountry));
+      setSelectedEventId(null);
+      setSelectedPhone(null);
+    };
+    const subscription = addIncomingShareListener(receive);
+    void getInitialShare()
+      .then((payload) => {
+        if (payload && !receivedLiveShare) receive(payload);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [defaultCountry, sharingEnabled]);
+
+  const selectedEvent = events.status === 'ready'
+    ? events.data.find((summary) => summary.event.id === selectedEventId)?.event
+    : undefined;
+  const eventId = selectedEvent?.id
+    ?? (events.status === 'ready' && events.data.length === 1 ? events.data[0].event.id : null);
+  const phone = selectedPhone && pendingShare?.phones.includes(selectedPhone)
+    ? selectedPhone
+    : pendingShare?.phones.length === 1
+      ? pendingShare.phones[0]
+      : pendingShare?.phones.length === 0
+        ? undefined
+        : null;
+
+  useEffect(() => {
+    if (!pendingShare || !eventId || phone === null) return;
+    const params: { eventId: string; sharedPhone?: string; sharedName?: string } = { eventId };
+    if (phone) {
+      params.sharedPhone = phone;
+      if (pendingShare.contactName) params.sharedName = pendingShare.contactName;
+    }
+
+    router.push({ pathname: '/events/[eventId]/register', params });
+    void clearInitialShare()
+      .catch(() => undefined)
+      .finally(() => {
+        setPendingShare(null);
+        setSelectedEventId(null);
+        setSelectedPhone(null);
+      });
+  }, [eventId, pendingShare, phone, router]);
+
+  const needsEventChoice = Boolean(
+    pendingShare
+      && events.status === 'ready'
+      && events.data.length > 1
+      && !selectedEvent,
+  );
+  const needsPhoneChoice = Boolean(
+    pendingShare
+      && eventId
+      && pendingShare.phones.length > 1
+      && phone === null,
+  );
+
+  return (
+    <Modal
+      animationType="fade"
+      onRequestClose={() => undefined}
+      transparent
+      visible={needsEventChoice || needsPhoneChoice}>
+      <View style={styles.shareBackdrop}>
+        <View style={[
+          styles.sharePanel,
+          { backgroundColor: theme.surface, borderColor: theme.border },
+        ]}>
+          <Text style={[styles.shareTitle, { color: theme.text }]}>
+            {needsEventChoice ? fr.sharing.chooseEvent : fr.sharing.choosePhone}
+          </Text>
+          <ScrollView contentContainerStyle={styles.shareChoices}>
+            {needsEventChoice && events.status === 'ready'
+              ? events.data.map(({ event }) => (
+                <AppButton
+                  key={event.id}
+                  label={event.name}
+                  onPress={() => setSelectedEventId(event.id)}
+                />
+              ))
+              : pendingShare?.phones.map((candidate) => (
+                <AppButton
+                  key={candidate}
+                  label={candidate}
+                  onPress={() => setSelectedPhone(candidate)}
+                />
+              ))}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
 
 export function RootNavigator() {
   const services = useAppServices();
@@ -40,14 +173,37 @@ export function RootNavigator() {
   }
 
   return (
-    <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
-      <Stack.Screen name="index" options={{ title: fr.navigation.events }} />
-      <Stack.Screen name="onboarding" options={{ title: fr.navigation.onboarding }} />
-      <Stack.Screen name="events/new" options={{ title: fr.navigation.newEvent }} />
-    </Stack>
+    <>
+      <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
+        <Stack.Screen name="index" options={{ title: fr.navigation.events }} />
+        <Stack.Screen name="onboarding" options={{ title: fr.navigation.onboarding }} />
+        <Stack.Screen name="events/new" options={{ title: fr.navigation.newEvent }} />
+      </Stack>
+      <IncomingShareCoordinator />
+    </>
   );
 }
 
 export default function RootLayout() {
   return <AppServicesProvider><RootNavigator /></AppServicesProvider>;
 }
+
+const styles = StyleSheet.create({
+  shareBackdrop: {
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.52)',
+    flex: 1,
+    justifyContent: 'center',
+    padding: 24,
+  },
+  sharePanel: {
+    borderWidth: 1,
+    gap: 20,
+    maxHeight: '80%',
+    maxWidth: 520,
+    padding: 24,
+    width: '100%',
+  },
+  shareTitle: { fontSize: 22, fontWeight: '700' },
+  shareChoices: { gap: 12 },
+});
