@@ -9,7 +9,7 @@ type AppButtonProps = Omit<ComponentProps<typeof Pressable>, 'children' | 'style
 export function AppButton({ disabled = false, label, onPress, ...props }: AppButtonProps) {
   const theme = useAppTheme();
   const isDisabled = Boolean(disabled);
-  const visibleLabel = isDisabled ? `${label} — ${fr.form.unavailable}` : label;
+  const visibleLabel = isDisabled ? `${label} ${fr.form.unavailable}` : label;
 
   return (
     <Pressable

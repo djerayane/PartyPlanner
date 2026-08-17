@@ -10,3 +10,11 @@ it('exposes its French label and calls onPress once', () => {
 
   expect(onPress).toHaveBeenCalledTimes(1);
 });
+
+it('uses a French disabled label without an em dash or en dash', () => {
+  const view = render(<AppButton disabled label="Créer un événement" onPress={jest.fn()} />);
+  const visibleLabel = view.getByText(/Créer un événement/).props.children as string;
+
+  expect(visibleLabel).toBe('Créer un événement indisponible');
+  expect(visibleLabel).not.toMatch(/[—–]/);
+});
