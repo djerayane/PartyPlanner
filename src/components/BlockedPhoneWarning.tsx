@@ -4,12 +4,14 @@ import { AppButton } from '@/components/AppButton';
 import { useAppTheme } from '@/theme/tokens';
 
 interface BlockedPhoneWarningProps {
+  confirmLabel?: string;
   explanation: string | null;
   onBack(): void;
   onConfirm(): void;
 }
 
 export function BlockedPhoneWarning({
+  confirmLabel = 'Ajouter quand même',
   explanation,
   onBack,
   onConfirm,
@@ -38,7 +40,7 @@ export function BlockedPhoneWarning({
       ) : null}
       <View style={styles.actions}>
         <AppButton label="Revenir" onPress={onBack} />
-        <AppButton label="Ajouter quand même" onPress={onConfirm} />
+        <AppButton label={confirmLabel} onPress={onConfirm} />
       </View>
     </View>
   );

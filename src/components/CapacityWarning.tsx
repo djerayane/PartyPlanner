@@ -5,6 +5,7 @@ import { useAppTheme } from '@/theme/tokens';
 
 interface CapacityWarningProps {
   capacity: number;
+  confirmLabel?: string;
   onBack(): void;
   onConfirm(): void;
   proposedPeople: number;
@@ -12,6 +13,7 @@ interface CapacityWarningProps {
 
 export function CapacityWarning({
   capacity,
+  confirmLabel = 'Ajouter quand même',
   onBack,
   onConfirm,
   proposedPeople,
@@ -36,7 +38,7 @@ export function CapacityWarning({
       </Text>
       <View style={styles.actions}>
         <AppButton label="Revenir" onPress={onBack} />
-        <AppButton label="Ajouter quand même" onPress={onConfirm} />
+        <AppButton label={confirmLabel} onPress={onConfirm} />
       </View>
     </View>
   );

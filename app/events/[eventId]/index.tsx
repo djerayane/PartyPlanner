@@ -1,0 +1,185 @@
+import type { Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+
+import { AppButton } from '@/components/AppButton';
+import { GuestRow } from '@/components/GuestRow';
+import { Screen } from '@/components/Screen';
+import { StatePanel } from '@/components/StatePanel';
+import { createExpoContactDirectory } from '@/contacts/contactDirectory';
+import type { AttendanceRecord, EventRecord, RegistrationRecord } from '@/domain/types';
+import type { CountryCode } from '@/domain/phone';
+import { useAppServices } from '@/state/appServices';
+import { useAppTheme } from '@/theme/tokens';
+
+type GuestFilter = 'all' | 'arrived' | 'absent';
+
+interface EventDetailsData {
+  attendanceByRegistration: Record<string, AttendanceRecord | null>;
+  contactNames: Record<string, string | null>;
+  event: EventRecord;
+  registrations: RegistrationRecord[];
+}
+
+function firstParam(value: string | string[] | undefined): string {
+  return Array.isArray(value) ? value[0] ?? '' : value ?? '';
+}
+
+export default function EventDetailsScreen() {
+  const params = useLocalSearchParams<{ eventId: string | string[] }>();
+  const eventId = firstParam(params.eventId);
+  const router = useRouter();
+  const services = useAppServices();
+  const theme = useAppTheme();
+  const requestRef = useRef(0);
+  const [data, setData] = useState<EventDetailsData | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [filter, setFilter] = useState<GuestFilter>('all');
+  const defaultCountry = (services.settings?.defaultCountry ?? 'FR') as CountryCode;
+  const contactsEnabled = services.settings?.contactLookupEnabled ?? false;
+  const directory = useMemo(
+    () => createExpoContactDirectory(defaultCountry),
+    [defaultCountry],
+  );
+
+  const load = useCallback(async () => {
+    if (!services.repository || !eventId) return;
+    const request = ++requestRef.current;
+    directory.refresh();
+    try {
+      const repository = services.repository;
+      const [event, registrations] = await Promise.all([
+        repository.getEvent(eventId),
+        repository.listRegistrations(eventId),
+      ]);
+      if (!event) throw new Error('Event unavailable');
+      const attendance = await Promise.all(
+        registrations.map((registration) => repository.getAttendance(registration.id)),
+      );
+      const names = contactsEnabled
+        ? await Promise.all(
+          registrations.map((registration) => directory.resolveByPhone(registration.phoneE164)),
+        )
+        : registrations.map(() => null);
+      if (request !== requestRef.current) return;
+      setData({
+        attendanceByRegistration: Object.fromEntries(
+          registrations.map((registration, index) => [registration.id, attendance[index]]),
+        ),
+        contactNames: Object.fromEntries(
+          registrations.map((registration, index) => [registration.id, names[index]]),
+        ),
+        event,
+        registrations,
+      });
+      setLoadError(false);
+    } catch {
+      if (request === requestRef.current) setLoadError(true);
+    }
+  }, [contactsEnabled, directory, eventId, services.repository]);
+
+  useFocusEffect(useCallback(() => {
+    void load();
+    return () => {
+      requestRef.current += 1;
+    };
+  }, [load]));
+
+  if (services.status === 'loading' || (!data && !loadError)) {
+    return <Screen><Text style={{ color: theme.text }}>Chargement en cours</Text></Screen>;
+  }
+
+  if (services.status === 'error' || loadError || !data) {
+    return (
+      <Screen style={styles.centered}>
+        <StatePanel title="Impossible de charger cet événement.">
+          <AppButton label="Réessayer" onPress={() => void load()} />
+        </StatePanel>
+      </Screen>
+    );
+  }
+
+  const arrived = data.registrations.filter(
+    (registration) => Boolean(data.attendanceByRegistration[registration.id]),
+  );
+  const absent = data.registrations.filter(
+    (registration) => !data.attendanceByRegistration[registration.id],
+  );
+  const visibleRegistrations = filter === 'arrived'
+    ? arrived
+    : filter === 'absent'
+      ? absent
+      : data.registrations;
+  const expectedPeople = data.registrations.reduce(
+    (total, registration) => total + registration.additionalGuests + 1,
+    0,
+  );
+  const checkedInPeople = arrived.reduce(
+    (total, registration) => total + registration.additionalGuests + 1,
+    0,
+  );
+
+  const openScanner = (mode: 'number' | 'qr') => router.push({
+    pathname: '/events/[eventId]/scan',
+    params: { eventId, mode },
+  } as Href);
+
+  return (
+    <Screen scroll style={styles.content}>
+      <View style={styles.summary}>
+        <Text selectable style={[styles.eventName, { color: theme.text }]}>
+          {data.event.name}
+        </Text>
+        <Text selectable style={[styles.peopleCount, { color: theme.text }]}>
+          {expectedPeople} {expectedPeople === 1 ? 'personne prévue' : 'personnes prévues'}
+        </Text>
+        <Text selectable style={[styles.peopleCount, { color: theme.text }]}>
+          {checkedInPeople} {checkedInPeople === 1 ? 'personne arrivée' : 'personnes arrivées'}
+        </Text>
+        {data.event.capacity !== null ? (
+          <Text selectable style={{ color: theme.textMuted }}>
+            {expectedPeople} personnes prévues sur {data.event.capacity}
+          </Text>
+        ) : null}
+      </View>
+      <View style={styles.actions}>
+        <AppButton
+          label="Ajouter un invité"
+          onPress={() => router.push(`/events/${eventId}/register` as Href)}
+        />
+        <AppButton label="Scanner un QR" onPress={() => openScanner('qr')} />
+        <AppButton label="Saisir un numéro" onPress={() => openScanner('number')} />
+      </View>
+      <View accessibilityRole="tablist" style={styles.filters}>
+        <AppButton label={`Tous ${data.registrations.length}`} onPress={() => setFilter('all')} />
+        <AppButton label={`Arrivés ${arrived.length}`} onPress={() => setFilter('arrived')} />
+        <AppButton label={`Absents ${absent.length}`} onPress={() => setFilter('absent')} />
+      </View>
+      <View style={styles.guestList}>
+        {visibleRegistrations.length === 0 ? (
+          <Text selectable style={{ color: theme.textMuted }}>Aucun invité dans ce filtre.</Text>
+        ) : visibleRegistrations.map((registration) => (
+          <GuestRow
+            attendance={data.attendanceByRegistration[registration.id]}
+            contactName={data.contactNames[registration.id]}
+            key={registration.id}
+            onPress={() => router.push(`/registrations/${registration.id}` as Href)}
+            registration={registration}
+          />
+        ))}
+      </View>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  actions: { gap: 12 },
+  centered: { justifyContent: 'center' },
+  content: { gap: 20 },
+  eventName: { fontSize: 26, fontWeight: '800' },
+  filters: { gap: 10 },
+  guestList: { gap: 12 },
+  peopleCount: { fontSize: 18, fontVariant: ['tabular-nums'], fontWeight: '700' },
+  summary: { gap: 8 },
+});
