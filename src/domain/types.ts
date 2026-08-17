@@ -1,0 +1,73 @@
+export type EventStatus = 'upcoming' | 'active' | 'closed';
+
+export interface EventRecord {
+  id: string;
+  name: string;
+  startsAt: string;
+  location: string | null;
+  capacity: number | null;
+  status: EventStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CreateEventInput = EventRecord;
+
+export interface RegistrationRecord {
+  id: string;
+  eventId: string;
+  entryNumber: number;
+  phoneE164: string;
+  displayName: string | null;
+  sharedContactName: string | null;
+  additionalGuests: number;
+  qrToken: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CreateRegistrationInput = Omit<RegistrationRecord, 'entryNumber'>;
+
+export type UpdateRegistrationInput = Pick<
+  RegistrationRecord,
+  | 'id'
+  | 'phoneE164'
+  | 'displayName'
+  | 'sharedContactName'
+  | 'additionalGuests'
+  | 'qrToken'
+  | 'updatedAt'
+>;
+
+export type AttendanceMethod = 'qr' | 'entry_number';
+
+export interface AttendanceRecord {
+  registrationId: string;
+  checkedInAt: string;
+  method: AttendanceMethod;
+}
+
+export type SetAttendanceInput = AttendanceRecord;
+
+export interface BlockedPhoneRecord {
+  phoneE164: string;
+  explanation: string | null;
+  sourceEventId: string | null;
+  blockedAt: string;
+}
+
+export type UpsertBlockInput = BlockedPhoneRecord;
+
+export type BackupStatus = 'disabled' | 'up_to_date' | 'pending' | 'failed';
+
+export interface AppSettings {
+  defaultCountry: string;
+  contactLookupEnabled: boolean;
+  invitationMessageTemplate: string;
+  blockExplanationMessageTemplate: string;
+  backupFolderUri: string | null;
+  lastSuccessfulBackupAt: string | null;
+  backupStatus: BackupStatus;
+}
+
+export type UpdateSettingsInput = Partial<AppSettings>;

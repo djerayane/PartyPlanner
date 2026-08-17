@@ -1,0 +1,485 @@
+import type {
+  AppSettings,
+  AttendanceRecord,
+  BlockedPhoneRecord,
+  CreateEventInput,
+  CreateRegistrationInput,
+  EventRecord,
+  RegistrationRecord,
+  SetAttendanceInput,
+  UpdateRegistrationInput,
+  UpdateSettingsInput,
+  UpsertBlockInput,
+} from '@/domain/types';
+
+import type { SqlDatabase, SqlParameters } from './client';
+
+export type RepositoryError =
+  | { code: 'DUPLICATE_REGISTRATION'; registrationId: string }
+  | { code: 'NOT_FOUND' }
+  | { code: 'CONSTRAINT'; message: string };
+
+export interface PartyPlannerRepository {
+  createEvent(input: CreateEventInput): Promise<EventRecord>;
+  listEvents(): Promise<EventRecord[]>;
+  getEvent(id: string): Promise<EventRecord | null>;
+  createRegistration(input: CreateRegistrationInput): Promise<RegistrationRecord>;
+  updateRegistration(input: UpdateRegistrationInput): Promise<RegistrationRecord>;
+  deleteRegistration(id: string): Promise<void>;
+  listRegistrations(eventId: string): Promise<RegistrationRecord[]>;
+  findRegistrationByNumber(
+    eventId: string,
+    entryNumber: number,
+  ): Promise<RegistrationRecord | null>;
+  findRegistrationByQrToken(qrToken: string): Promise<RegistrationRecord | null>;
+  setAttendance(input: SetAttendanceInput): Promise<AttendanceRecord>;
+  clearAttendance(registrationId: string): Promise<void>;
+  upsertBlocks(inputs: UpsertBlockInput[]): Promise<BlockedPhoneRecord[]>;
+  listBlocks(): Promise<BlockedPhoneRecord[]>;
+  removeBlock(phoneE164: string): Promise<void>;
+  getSettings(): Promise<AppSettings>;
+  updateSettings(input: UpdateSettingsInput): Promise<AppSettings>;
+}
+
+interface EventRow {
+  id: string;
+  name: string;
+  starts_at: string;
+  location: string | null;
+  capacity: number | null;
+  status: EventRecord['status'];
+  created_at: string;
+  updated_at: string;
+}
+
+interface RegistrationRow {
+  id: string;
+  event_id: string;
+  entry_number: number;
+  phone_e164: string;
+  display_name: string | null;
+  shared_contact_name: string | null;
+  additional_guests: number;
+  qr_token: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface AttendanceRow {
+  registration_id: string;
+  checked_in_at: string;
+  method: AttendanceRecord['method'];
+}
+
+interface BlockedPhoneRow {
+  phone_e164: string;
+  explanation: string | null;
+  source_event_id: string | null;
+  blocked_at: string;
+}
+
+interface SettingsRow {
+  default_country: string;
+  contact_lookup_enabled: number;
+  invitation_message_template: string;
+  block_explanation_message_template: string;
+  backup_folder_uri: string | null;
+  last_successful_backup_at: string | null;
+  backup_status: AppSettings['backupStatus'];
+}
+
+interface EntryNumberRow {
+  next_entry_number: number;
+}
+
+interface RegistrationIdRow {
+  id: string;
+}
+
+function mapEvent(row: EventRow): EventRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    startsAt: row.starts_at,
+    location: row.location,
+    capacity: row.capacity,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapRegistration(row: RegistrationRow): RegistrationRecord {
+  return {
+    id: row.id,
+    eventId: row.event_id,
+    entryNumber: row.entry_number,
+    phoneE164: row.phone_e164,
+    displayName: row.display_name,
+    sharedContactName: row.shared_contact_name,
+    additionalGuests: row.additional_guests,
+    qrToken: row.qr_token,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapAttendance(row: AttendanceRow): AttendanceRecord {
+  return {
+    registrationId: row.registration_id,
+    checkedInAt: row.checked_in_at,
+    method: row.method,
+  };
+}
+
+function mapBlockedPhone(row: BlockedPhoneRow): BlockedPhoneRecord {
+  return {
+    phoneE164: row.phone_e164,
+    explanation: row.explanation,
+    sourceEventId: row.source_event_id,
+    blockedAt: row.blocked_at,
+  };
+}
+
+function mapSettings(row: SettingsRow): AppSettings {
+  return {
+    defaultCountry: row.default_country,
+    contactLookupEnabled: row.contact_lookup_enabled === 1,
+    invitationMessageTemplate: row.invitation_message_template,
+    blockExplanationMessageTemplate: row.block_explanation_message_template,
+    backupFolderUri: row.backup_folder_uri,
+    lastSuccessfulBackupAt: row.last_successful_backup_at,
+    backupStatus: row.backup_status,
+  };
+}
+
+function notFound(): RepositoryError {
+  return { code: 'NOT_FOUND' };
+}
+
+function constraint(operation: string): RepositoryError {
+  return { code: 'CONSTRAINT', message: operation };
+}
+
+function isRepositoryError(error: unknown): error is RepositoryError {
+  if (!error || typeof error !== 'object' || !('code' in error)) {
+    return false;
+  }
+  return ['DUPLICATE_REGISTRATION', 'NOT_FOUND', 'CONSTRAINT'].includes(
+    String(error.code),
+  );
+}
+
+const EVENT_COLUMNS = `
+  id, name, starts_at, location, capacity, status, created_at, updated_at
+`;
+
+const REGISTRATION_COLUMNS = `
+  id, event_id, entry_number, phone_e164, display_name, shared_contact_name,
+  additional_guests, qr_token, created_at, updated_at
+`;
+
+const ATTENDANCE_COLUMNS = 'registration_id, checked_in_at, method';
+const BLOCK_COLUMNS = 'phone_e164, explanation, source_event_id, blocked_at';
+const SETTINGS_COLUMNS = `
+  default_country, contact_lookup_enabled, invitation_message_template,
+  block_explanation_message_template, backup_folder_uri,
+  last_successful_backup_at, backup_status
+`;
+
+export function createPartyPlannerRepository(database: SqlDatabase): PartyPlannerRepository {
+  async function getRegistrationById(id: string): Promise<RegistrationRecord | null> {
+    const row = await database.getFirstAsync<RegistrationRow>(
+      `SELECT ${REGISTRATION_COLUMNS} FROM registrations WHERE id = ?`,
+      [id],
+    );
+    return row ? mapRegistration(row) : null;
+  }
+
+  return {
+    async createEvent(input) {
+      try {
+        await database.runAsync(
+          `INSERT INTO events (
+            id, name, starts_at, location, capacity, status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            input.id,
+            input.name,
+            input.startsAt,
+            input.location,
+            input.capacity,
+            input.status,
+            input.createdAt,
+            input.updatedAt,
+          ],
+        );
+      } catch {
+        throw constraint('Unable to create event');
+      }
+      const event = await this.getEvent(input.id);
+      if (!event) throw notFound();
+      return event;
+    },
+
+    async listEvents() {
+      const rows = await database.getAllAsync<EventRow>(
+        `SELECT ${EVENT_COLUMNS} FROM events ORDER BY starts_at, id`,
+      );
+      return rows.map(mapEvent);
+    },
+
+    async getEvent(id) {
+      const row = await database.getFirstAsync<EventRow>(
+        `SELECT ${EVENT_COLUMNS} FROM events WHERE id = ?`,
+        [id],
+      );
+      return row ? mapEvent(row) : null;
+    },
+
+    async createRegistration(input) {
+      let registration: RegistrationRecord | null = null;
+      try {
+        await database.withExclusiveTransactionAsync(async (transaction) => {
+          const duplicate = await transaction.getFirstAsync<RegistrationIdRow>(
+            'SELECT id FROM registrations WHERE event_id = ? AND phone_e164 = ?',
+            [input.eventId, input.phoneE164],
+          );
+          if (duplicate) {
+            throw {
+              code: 'DUPLICATE_REGISTRATION',
+              registrationId: duplicate.id,
+            } satisfies RepositoryError;
+          }
+
+          const event = await transaction.getFirstAsync<EntryNumberRow>(
+            'SELECT next_entry_number FROM events WHERE id = ?',
+            [input.eventId],
+          );
+          if (!event) throw notFound();
+
+          await transaction.runAsync(
+            'UPDATE events SET next_entry_number = next_entry_number + 1 WHERE id = ?',
+            [input.eventId],
+          );
+          await transaction.runAsync(
+            `INSERT INTO registrations (
+              id, event_id, entry_number, phone_e164, display_name,
+              shared_contact_name, additional_guests, qr_token, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              input.id,
+              input.eventId,
+              event.next_entry_number,
+              input.phoneE164,
+              input.displayName,
+              input.sharedContactName,
+              input.additionalGuests,
+              input.qrToken,
+              input.createdAt,
+              input.updatedAt,
+            ],
+          );
+          const row = await transaction.getFirstAsync<RegistrationRow>(
+            `SELECT ${REGISTRATION_COLUMNS} FROM registrations WHERE id = ?`,
+            [input.id],
+          );
+          if (!row) throw notFound();
+          registration = mapRegistration(row);
+        });
+      } catch (error) {
+        if (isRepositoryError(error)) throw error;
+        throw constraint('Unable to create registration');
+      }
+      if (!registration) throw notFound();
+      return registration;
+    },
+
+    async updateRegistration(input) {
+      const current = await getRegistrationById(input.id);
+      if (!current) throw notFound();
+
+      const duplicate = await database.getFirstAsync<RegistrationIdRow>(
+        'SELECT id FROM registrations WHERE event_id = ? AND phone_e164 = ? AND id <> ?',
+        [current.eventId, input.phoneE164, input.id],
+      );
+      if (duplicate) {
+        throw {
+          code: 'DUPLICATE_REGISTRATION',
+          registrationId: duplicate.id,
+        } satisfies RepositoryError;
+      }
+
+      try {
+        await database.runAsync(
+          `UPDATE registrations SET
+            phone_e164 = ?, display_name = ?, shared_contact_name = ?,
+            additional_guests = ?, qr_token = ?, updated_at = ?
+          WHERE id = ?`,
+          [
+            input.phoneE164,
+            input.displayName,
+            input.sharedContactName,
+            input.additionalGuests,
+            input.qrToken,
+            input.updatedAt,
+            input.id,
+          ],
+        );
+      } catch {
+        throw constraint('Unable to update registration');
+      }
+      const registration = await getRegistrationById(input.id);
+      if (!registration) throw notFound();
+      return registration;
+    },
+
+    async deleteRegistration(id) {
+      const result = await database.runAsync('DELETE FROM registrations WHERE id = ?', [id]);
+      if (result.changes === 0) throw notFound();
+    },
+
+    async listRegistrations(eventId) {
+      const rows = await database.getAllAsync<RegistrationRow>(
+        `SELECT ${REGISTRATION_COLUMNS}
+         FROM registrations WHERE event_id = ? ORDER BY entry_number`,
+        [eventId],
+      );
+      return rows.map(mapRegistration);
+    },
+
+    async findRegistrationByNumber(eventId, entryNumber) {
+      const row = await database.getFirstAsync<RegistrationRow>(
+        `SELECT ${REGISTRATION_COLUMNS}
+         FROM registrations WHERE event_id = ? AND entry_number = ?`,
+        [eventId, entryNumber],
+      );
+      return row ? mapRegistration(row) : null;
+    },
+
+    async findRegistrationByQrToken(qrToken) {
+      const row = await database.getFirstAsync<RegistrationRow>(
+        `SELECT ${REGISTRATION_COLUMNS} FROM registrations WHERE qr_token = ?`,
+        [qrToken],
+      );
+      return row ? mapRegistration(row) : null;
+    },
+
+    async setAttendance(input) {
+      if (!(await getRegistrationById(input.registrationId))) throw notFound();
+      try {
+        await database.runAsync(
+          `INSERT OR IGNORE INTO attendance (registration_id, checked_in_at, method)
+           VALUES (?, ?, ?)`,
+          [input.registrationId, input.checkedInAt, input.method],
+        );
+      } catch {
+        throw constraint('Unable to set attendance');
+      }
+      const row = await database.getFirstAsync<AttendanceRow>(
+        `SELECT ${ATTENDANCE_COLUMNS} FROM attendance WHERE registration_id = ?`,
+        [input.registrationId],
+      );
+      if (!row) throw notFound();
+      return mapAttendance(row);
+    },
+
+    async clearAttendance(registrationId) {
+      await database.runAsync('DELETE FROM attendance WHERE registration_id = ?', [registrationId]);
+    },
+
+    async upsertBlocks(inputs) {
+      try {
+        await database.withExclusiveTransactionAsync(async (transaction) => {
+          for (const input of inputs) {
+            await transaction.runAsync(
+              `INSERT INTO blocked_phones (
+                phone_e164, explanation, source_event_id, blocked_at
+              ) VALUES (?, ?, ?, ?)
+              ON CONFLICT(phone_e164) DO UPDATE SET
+                explanation = excluded.explanation,
+                source_event_id = excluded.source_event_id,
+                blocked_at = excluded.blocked_at`,
+              [input.phoneE164, input.explanation, input.sourceEventId, input.blockedAt],
+            );
+          }
+        });
+      } catch {
+        throw constraint('Unable to update blocked phones');
+      }
+
+      if (inputs.length === 0) return [];
+      const records: BlockedPhoneRecord[] = [];
+      for (const input of inputs) {
+        const row = await database.getFirstAsync<BlockedPhoneRow>(
+          `SELECT ${BLOCK_COLUMNS} FROM blocked_phones WHERE phone_e164 = ?`,
+          [input.phoneE164],
+        );
+        if (row) records.push(mapBlockedPhone(row));
+      }
+      return records;
+    },
+
+    async listBlocks() {
+      const rows = await database.getAllAsync<BlockedPhoneRow>(
+        `SELECT ${BLOCK_COLUMNS} FROM blocked_phones ORDER BY blocked_at DESC, phone_e164`,
+      );
+      return rows.map(mapBlockedPhone);
+    },
+
+    async removeBlock(phoneE164) {
+      const result = await database.runAsync(
+        'DELETE FROM blocked_phones WHERE phone_e164 = ?',
+        [phoneE164],
+      );
+      if (result.changes === 0) throw notFound();
+    },
+
+    async getSettings() {
+      const row = await database.getFirstAsync<SettingsRow>(
+        `SELECT ${SETTINGS_COLUMNS} FROM settings WHERE id = ?`,
+        [1],
+      );
+      if (!row) throw notFound();
+      return mapSettings(row);
+    },
+
+    async updateSettings(input) {
+      const assignments: string[] = [];
+      const parameters: SqlParameters = [];
+      const add = (column: string, value: SqlParameters[number]) => {
+        assignments.push(`${column} = ?`);
+        parameters.push(value);
+      };
+
+      if ('defaultCountry' in input) add('default_country', input.defaultCountry ?? 'FR');
+      if ('contactLookupEnabled' in input) {
+        add('contact_lookup_enabled', input.contactLookupEnabled ? 1 : 0);
+      }
+      if ('invitationMessageTemplate' in input) {
+        add('invitation_message_template', input.invitationMessageTemplate ?? '');
+      }
+      if ('blockExplanationMessageTemplate' in input) {
+        add('block_explanation_message_template', input.blockExplanationMessageTemplate ?? '');
+      }
+      if ('backupFolderUri' in input) add('backup_folder_uri', input.backupFolderUri ?? null);
+      if ('lastSuccessfulBackupAt' in input) {
+        add('last_successful_backup_at', input.lastSuccessfulBackupAt ?? null);
+      }
+      if ('backupStatus' in input) add('backup_status', input.backupStatus ?? 'disabled');
+
+      if (assignments.length > 0) {
+        parameters.push(1);
+        try {
+          await database.runAsync(
+            `UPDATE settings SET ${assignments.join(', ')} WHERE id = ?`,
+            parameters,
+          );
+        } catch {
+          throw constraint('Unable to update settings');
+        }
+      }
+      return this.getSettings();
+    },
+  };
+}
