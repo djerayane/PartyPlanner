@@ -49,6 +49,11 @@ export interface AttendanceRecord {
 
 export type SetAttendanceInput = AttendanceRecord;
 
+export interface SetAttendanceResult {
+  attendance: AttendanceRecord;
+  inserted: boolean;
+}
+
 export interface BlockedPhoneRecord {
   phoneE164: string;
   explanation: string | null;

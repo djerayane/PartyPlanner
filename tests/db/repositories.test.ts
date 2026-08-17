@@ -259,9 +259,12 @@ describe('PartyPlannerRepository transactions', () => {
         method: 'qr',
       }),
     ).resolves.toEqual({
-      registrationId: baseInput.id,
-      checkedInAt: '2026-09-12T18:25:00.000Z',
-      method: 'qr',
+      attendance: {
+        registrationId: baseInput.id,
+        checkedInAt: '2026-09-12T18:25:00.000Z',
+        method: 'qr',
+      },
+      inserted: true,
     });
     await expect(
       repo.setAttendance({
@@ -270,10 +273,19 @@ describe('PartyPlannerRepository transactions', () => {
         method: 'entry_number',
       }),
     ).resolves.toEqual({
+      attendance: {
+        registrationId: baseInput.id,
+        checkedInAt: '2026-09-12T18:25:00.000Z',
+        method: 'qr',
+      },
+      inserted: false,
+    });
+    await expect(repo.getAttendance(baseInput.id)).resolves.toEqual({
       registrationId: baseInput.id,
       checkedInAt: '2026-09-12T18:25:00.000Z',
       method: 'qr',
     });
+    await expect(repo.getAttendance('missing-registration')).resolves.toBeNull();
 
     await expect(
       database.getFirstAsync<{ count: number }>(
@@ -405,9 +417,12 @@ describe('PartyPlannerRepository transactions', () => {
         method: 'entry_number',
       }),
     ).resolves.toEqual({
-      registrationId: baseInput.id,
-      checkedInAt: '2026-09-12T18:30:00.000Z',
-      method: 'entry_number',
+      attendance: {
+        registrationId: baseInput.id,
+        checkedInAt: '2026-09-12T18:30:00.000Z',
+        method: 'entry_number',
+      },
+      inserted: true,
     });
   });
 

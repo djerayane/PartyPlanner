@@ -53,6 +53,23 @@ describe('evaluateRegistration', () => {
     ).toEqual({ kind: 'allowed', proposedPeople: 11 });
   });
 
+  test('returns the existing registration before block and capacity warnings', () => {
+    expect(
+      evaluateRegistration(
+        { additionalGuests: 2 },
+        {
+          currentPeople: 49,
+          capacity: 50,
+          existingRegistrationId: 'registration-existing',
+          blockedPhone: { explanation: 'Absence non signalée' },
+        },
+      ),
+    ).toEqual({
+      kind: 'duplicate',
+      registrationId: 'registration-existing',
+    });
+  });
+
   test.each([-1, 1.5])('rejects invalid additional guest count %p', (additionalGuests) => {
     expect(
       evaluateRegistration(

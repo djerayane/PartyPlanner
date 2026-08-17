@@ -24,6 +24,7 @@ const registration: RegistrationRecord = {
 class MemoryCheckInRepository implements CheckInRepository {
   attendance: AttendanceRecord | null = null;
   blocks: BlockedPhoneRecord[] = [];
+  hideAttendanceLookup = false;
 
   async findRegistrationByQrToken(token: string): Promise<RegistrationRecord | null> {
     return token === registration.qrToken ? registration : null;
@@ -38,9 +39,17 @@ class MemoryCheckInRepository implements CheckInRepository {
       : null;
   }
 
-  async setAttendance(input: AttendanceRecord): Promise<AttendanceRecord> {
-    if (!this.attendance) this.attendance = input;
-    return this.attendance;
+  async getAttendance(registrationId: string): Promise<AttendanceRecord | null> {
+    if (this.hideAttendanceLookup) return null;
+    return this.attendance?.registrationId === registrationId ? this.attendance : null;
+  }
+
+  async setAttendance(
+    input: AttendanceRecord,
+  ): Promise<{ attendance: AttendanceRecord; inserted: boolean }> {
+    const inserted = this.attendance === null;
+    if (inserted) this.attendance = input;
+    return { attendance: this.attendance!, inserted };
   }
 
   async clearAttendance(registrationId: string): Promise<void> {
@@ -105,6 +114,21 @@ describe('check-in rules', () => {
     });
   });
 
+  test('reports a same-time same-method repeat using the atomic insertion result', async () => {
+    const repository = new MemoryCheckInRepository();
+    const deps = { repository, now: () => now };
+
+    await expect(checkInByQr(makeQrPayload(registration.qrToken), deps)).resolves.toMatchObject({
+      kind: 'checked-in',
+    });
+    repository.hideAttendanceLookup = true;
+    await expect(checkInByQr(makeQrPayload(registration.qrToken), deps)).resolves.toEqual({
+      kind: 'already-checked-in',
+      registration,
+      checkedInAt: now,
+    });
+  });
+
   test('returns unknown for an entry number that does not exist', async () => {
     const repository = new MemoryCheckInRepository();
 
@@ -152,6 +176,34 @@ describe('check-in rules', () => {
         { blockOverride: true },
       ),
     ).resolves.toMatchObject({ kind: 'checked-in' });
+  });
+
+  test('reports existing attendance before enforcing a newly added block', async () => {
+    const repository = new MemoryCheckInRepository();
+    repository.attendance = {
+      registrationId: registration.id,
+      checkedInAt: '2026-08-17T17:45:00.000Z',
+      method: 'qr',
+    };
+    repository.blocks = [
+      {
+        phoneE164: registration.phoneE164,
+        explanation: 'Blocage ajouté après l’arrivée',
+        sourceEventId: 'event-previous',
+        blockedAt: '2026-08-17T17:50:00.000Z',
+      },
+    ];
+
+    await expect(
+      checkInByNumber(registration.eventId, registration.entryNumber, {
+        repository,
+        now: () => now,
+      }),
+    ).resolves.toEqual({
+      kind: 'already-checked-in',
+      registration,
+      checkedInAt: '2026-08-17T17:45:00.000Z',
+    });
   });
 
   test('undo removes the attendance record', async () => {

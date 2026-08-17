@@ -15,11 +15,13 @@ export interface RegistrationDraft {
 export interface RegistrationContext {
   currentPeople: number;
   capacity: number | null;
+  existingRegistrationId?: string | null;
   blockedPhone?: { explanation: string | null } | null;
 }
 
 export type RegistrationDecision =
   | { kind: 'allowed'; proposedPeople: number }
+  | { kind: 'duplicate'; registrationId: string }
   | { kind: 'block-warning'; explanation: string | null }
   | { kind: 'capacity-warning'; proposedPeople: number; capacity: number }
   | { kind: 'invalid-additional-guests' };
@@ -30,6 +32,13 @@ export function evaluateRegistration(
 ): RegistrationDecision {
   if (!Number.isInteger(input.additionalGuests) || input.additionalGuests < 0) {
     return { kind: 'invalid-additional-guests' };
+  }
+
+  if (context.existingRegistrationId) {
+    return {
+      kind: 'duplicate',
+      registrationId: context.existingRegistrationId,
+    };
   }
 
   if (context.blockedPhone && !input.blockOverride) {

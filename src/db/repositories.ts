@@ -7,6 +7,7 @@ import type {
   EventRecord,
   RegistrationRecord,
   SetAttendanceInput,
+  SetAttendanceResult,
   UpdateRegistrationInput,
   UpdateSettingsInput,
   UpsertBlockInput,
@@ -32,7 +33,8 @@ export interface PartyPlannerRepository {
     entryNumber: number,
   ): Promise<RegistrationRecord | null>;
   findRegistrationByQrToken(qrToken: string): Promise<RegistrationRecord | null>;
-  setAttendance(input: SetAttendanceInput): Promise<AttendanceRecord>;
+  getAttendance(registrationId: string): Promise<AttendanceRecord | null>;
+  setAttendance(input: SetAttendanceInput): Promise<SetAttendanceResult>;
   clearAttendance(registrationId: string): Promise<void>;
   upsertBlocks(inputs: UpsertBlockInput[]): Promise<BlockedPhoneRecord[]>;
   listBlocks(): Promise<BlockedPhoneRecord[]>;
@@ -392,23 +394,30 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
       return row ? mapRegistration(row) : null;
     },
 
+    async getAttendance(registrationId) {
+      const row = await database.getFirstAsync<AttendanceRow>(
+        `SELECT ${ATTENDANCE_COLUMNS} FROM attendance WHERE registration_id = ?`,
+        [registrationId],
+      );
+      return row ? mapAttendance(row) : null;
+    },
+
     async setAttendance(input) {
-      if (!(await getRegistrationById(input.registrationId))) throw notFound();
+      let inserted = false;
       try {
-        await database.runAsync(
+        const result = await database.runAsync(
           `INSERT OR IGNORE INTO attendance (registration_id, checked_in_at, method)
            VALUES (?, ?, ?)`,
           [input.registrationId, input.checkedInAt, input.method],
         );
+        inserted = result.changes === 1;
       } catch {
+        if (!(await getRegistrationById(input.registrationId))) throw notFound();
         throw constraint('Unable to set attendance');
       }
-      const row = await database.getFirstAsync<AttendanceRow>(
-        `SELECT ${ATTENDANCE_COLUMNS} FROM attendance WHERE registration_id = ?`,
-        [input.registrationId],
-      );
-      if (!row) throw notFound();
-      return mapAttendance(row);
+      const attendance = await this.getAttendance(input.registrationId);
+      if (!attendance) throw notFound();
+      return { attendance, inserted };
     },
 
     async clearAttendance(registrationId) {

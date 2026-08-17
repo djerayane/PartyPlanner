@@ -12,6 +12,7 @@ export type CheckInRepository = Pick<
   PartyPlannerRepository,
   | 'findRegistrationByQrToken'
   | 'findRegistrationByNumber'
+  | 'getAttendance'
   | 'setAttendance'
   | 'clearAttendance'
   | 'listBlocks'
@@ -68,6 +69,15 @@ async function checkIn(
 ): Promise<CheckInResult> {
   if (!registration) return { kind: 'unknown' };
 
+  const existingAttendance = await deps.repository.getAttendance(registration.id);
+  if (existingAttendance) {
+    return {
+      kind: 'already-checked-in',
+      registration,
+      checkedInAt: existingAttendance.checkedInAt,
+    };
+  }
+
   const blockedPhone = (await deps.repository.listBlocks()).find(
     (block) => block.phoneE164 === registration.phoneE164,
   );
@@ -84,11 +94,8 @@ async function checkIn(
     checkedInAt: deps.now(),
     method,
   };
-  const attendance = await deps.repository.setAttendance(requestedAttendance);
-  if (
-    attendance.checkedInAt !== requestedAttendance.checkedInAt ||
-    attendance.method !== requestedAttendance.method
-  ) {
+  const { attendance, inserted } = await deps.repository.setAttendance(requestedAttendance);
+  if (!inserted) {
     return {
       kind: 'already-checked-in',
       registration,
