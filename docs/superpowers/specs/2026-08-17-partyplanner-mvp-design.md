@@ -79,6 +79,8 @@ The blocklist applies only inside PartyPlanner. It does not block contacts in Wh
 - Default phone country, initially selected during onboarding
 - Editable French invitation message template
 - Editable French block-explanation message template
+- Optional persistent Android document-folder permission for automatic backups
+- Last successful backup time and current backup status
 
 The default country is used to interpret local phone formats. The app stores and compares normalized international numbers while displaying a readable local format when possible.
 
@@ -144,11 +146,21 @@ Confirming adds the selected normalized phone numbers to the internal blocklist 
 
 The organizer can optionally prepare and share an explanation using the saved French template. Each outbound message still requires a visible Android share action and manual send. A settings screen lists blocked phones and supports reviewing, editing, and removing blocks.
 
-## Backup and restore
+## Automatic backup and restore
 
-Settings provide local export and restore. An export includes events, registrations, attendance, blocklist entries, and relevant settings in a versioned file format. Before invoking the share sheet, the app warns that the file contains personal data and should be stored securely.
+During onboarding or later in Settings, the organizer can enable automatic backup by selecting a folder through Android's system document picker. Google Drive is the recommended destination when its document provider is available. PartyPlanner stores the persistent folder permission rather than requesting direct access to the organizer's Google account.
 
-Restore validates format and schema version before changing the database. Invalid or incompatible files leave existing data unchanged. A successful restore is atomic and reports the restored record counts.
+After each successful data-changing transaction, the app schedules a short debounced backup. This prevents several rapid edits from producing redundant writes. The backup service also attempts a write when the app moves to the background and through an opportunistic Android background task. Android does not guarantee exact background execution times, so foreground-triggered backups remain the primary reliability mechanism.
+
+Each backup includes events, registrations, attendance, blocklist entries, and relevant settings in a versioned file format. PartyPlanner keeps the latest successful cloud file and a small set of timestamped recovery copies so an immediately corrupted or incomplete file does not replace every usable backup. Writes use a temporary file and replacement strategy supported by the selected document provider.
+
+The Settings screen shows `Sauvegarde à jour`, `Sauvegarde en attente`, or `Échec de la sauvegarde`, together with the last successful time. A failed cloud write never blocks event work. The app retries later and provides a visible `Réessayer` action. If persistent folder access is revoked or the provider is unavailable, the organizer is asked to choose the folder again.
+
+Restore uses Android's document picker and supports the same versioned backup format. It validates file structure and schema version before changing the database. Invalid or incompatible files leave existing data unchanged. A successful restore is atomic, reports restored record counts, and immediately produces a fresh backup.
+
+For simplicity, PartyPlanner does not add application-level encryption or a recovery password in the MVP. Before enabling backup, the interface explains in French that the file contains phone numbers and that its protection depends on the security and sharing settings of the selected Google Drive folder. Manual export remains available for an additional user-controlled copy.
+
+The backup service is designed behind a storage-destination interface so a future iOS version can support iCloud Drive without changing the database export format. iOS and iCloud integration are not part of the Android MVP.
 
 ## Loading, empty, and error states
 
@@ -161,10 +173,13 @@ Restore validates format and schema version before changing the database. Invali
 - Invitation rendering or outgoing sharing failure leaves the saved registration intact and exposes Resend.
 - Camera permission denial explains how to grant access and keeps manual entry available.
 - Restore failure is non-destructive and gives a concrete reason when available.
+- Cloud backup failure leaves local changes intact, displays a non-blocking status, and retries later.
 
 ## Privacy and safety
 
-Guest data stays in the app's private SQLite database unless the organizer explicitly exports a backup or shares an invitation or explanation. QR payloads do not reveal personal data. Logs and error messages must not print phone numbers or QR tokens in production.
+Guest data stays in the app's private SQLite database unless the organizer enables a selected cloud backup destination, explicitly exports a backup, or shares an invitation or explanation. QR payloads do not reveal personal data. Logs and error messages must not print phone numbers or QR tokens in production.
+
+Automatic backup is opt-in and requires an explicit folder choice. PartyPlanner accesses only the selected document location through the permission granted by Android. It does not request broad Google Drive account access. Because MVP backup files are not encrypted by PartyPlanner, the consent screen states that anyone with access to the selected folder may be able to read its guest data.
 
 Destructive actions require confirmation. Capacity overrides, blocklist overrides, and blocked check-in overrides are explicit and auditable in the immediate UI. The app never claims to send or block something in WhatsApp automatically.
 
@@ -182,10 +197,11 @@ Unit tests cover:
 - Idempotent check-in and undo
 - No-show selection and blocklist updates
 - Backup validation and atomic restore behavior
+- Backup debouncing, recovery-copy retention, and retry state
 
 Integration tests cover SQLite transactions and repository behavior. Component tests cover French validation messages, capacity warning actions, blocked-number warnings, check-in states, and persistence of a registration when invitation sharing is canceled.
 
-Android device verification covers incoming WhatsApp text and contact shares, number extraction, outgoing QR image sharing, camera permission and scanning, offline operation, system back navigation, dark appearance, enlarged text, screen-reader labels, and restore from an exported backup.
+Android device verification covers incoming WhatsApp text and contact shares, number extraction, outgoing QR image sharing, camera permission and scanning, offline operation, system back navigation, dark appearance, enlarged text, screen-reader labels, persistent Google Drive folder access, automatic backup retry, and restore on a fresh installation.
 
 ## Explicitly excluded from the MVP
 
@@ -197,8 +213,9 @@ Android device verification covers incoming WhatsApp text and contact shares, nu
 - Blocking contacts inside WhatsApp or Android
 - Automatic waitlists
 - Web or iOS-specific share-receiver support
+- iOS and iCloud Drive backup integration
 - Analytics requiring guest data to leave the device
 
 ## Acceptance criteria
 
-The MVP is complete when an organizer can create a capacity-limited event, add a primary guest with optional additional guests through either Android sharing or manual entry, share a French invitation containing an entry number and QR code, check that registration in by QR or number, identify no-shows, add selected phones to an internal blocklist, and encounter clear override warnings for future blocked registrations and capacity overruns. These workflows must continue to work without network access and survive an application restart.
+The MVP is complete when an organizer can create a capacity-limited event, add a primary guest with optional additional guests through either Android sharing or manual entry, share a French invitation containing an entry number and QR code, check that registration in by QR or number, identify no-shows, add selected phones to an internal blocklist, and encounter clear override warnings for future blocked registrations and capacity overruns. These workflows must continue to work without network access and survive an application restart. When automatic backup is enabled, changes must be written to the selected Google Drive folder when it is available, failures must remain non-blocking and retryable, and a fresh installation must be able to restore a valid backup through the Android document picker.
