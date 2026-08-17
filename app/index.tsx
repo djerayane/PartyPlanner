@@ -1,35 +1,22 @@
 import type { Href } from 'expo-router';
 import { useRouter } from 'expo-router';
-import { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
+import { HomeSkeleton } from '@/components/HomeSkeleton';
 import { Screen } from '@/components/Screen';
 import { StatePanel } from '@/components/StatePanel';
 import { fr } from '@/copy/fr';
-import { refreshAppData, useAppServices, useUpcomingEvents } from '@/state/appServices';
+import { refreshAppData, useUpcomingEvents } from '@/state/appServices';
 import { useAppTheme } from '@/theme/tokens';
 
 export default function HomeScreen() {
   const router = useRouter();
-  const services = useAppServices();
   const events = useUpcomingEvents();
   const theme = useAppTheme();
 
-  useEffect(() => {
-    if (services.status === 'ready' && !services.onboardingComplete) {
-      router.replace('/onboarding');
-    }
-  }, [router, services.onboardingComplete, services.status]);
-
-  if (services.status === 'loading' || events.status === 'loading') {
-    return (
-      <Screen style={styles.list}>
-        <Text style={{ color: theme.text }}>{fr.home.loading}</Text>
-        <View accessibilityLabel={fr.home.loading} style={[styles.skeleton, { backgroundColor: theme.surfaceMuted }]} />
-        <View accessibilityLabel={fr.home.loading} style={[styles.skeleton, { backgroundColor: theme.surfaceMuted }]} />
-      </Screen>
-    );
+  if (events.status === 'loading') {
+    return <HomeSkeleton />;
   }
 
   if (events.status === 'error') {
@@ -83,7 +70,6 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   centered: { flex: 1, justifyContent: 'center' },
   list: { gap: 16 },
-  skeleton: { borderRadius: 16, height: 132 },
   card: { borderWidth: 1, gap: 8, padding: 18 },
   eventName: { fontSize: 20, fontWeight: '700' },
 });

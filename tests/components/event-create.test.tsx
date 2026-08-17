@@ -54,7 +54,9 @@ it('labels every event field and accepts a blank capacity', async () => {
   });
 });
 
-it.each(['0', '-2', '2,5'])('rejects nonpositive or noninteger capacity %s inline', async (capacity) => {
+it.each(['0', '-2', '2,5', '9007199254740992'])(
+  'rejects unsafe, nonpositive, or noninteger capacity %s inline',
+  async (capacity) => {
   const view = renderForm();
 
   await view.findByText("Nom de l'événement");
@@ -66,6 +68,24 @@ it.each(['0', '-2', '2,5'])('rejects nonpositive or noninteger capacity %s inlin
   expect(view.getByText('Saisissez un nombre entier supérieur à zéro.')).toBeTruthy();
   expect(field(view, 'Capacité maximale facultative').props.value).toBe(capacity);
   expect(mockReplace).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ['00024', 24],
+  ['9007199254740991', Number.MAX_SAFE_INTEGER],
+])('normalizes the positive safe-integer capacity %s to %s', async (capacity, expected) => {
+  const repository = new TestRepository();
+  const view = renderForm(repository);
+
+  await view.findByText("Nom de l'événement");
+  fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
+  fireEvent.changeText(field(view, 'Date et heure'), '2026-09-12T18:30:00.000Z');
+  fireEvent.changeText(field(view, 'Capacité maximale facultative'), capacity);
+  fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
+
+  await waitFor(() => expect(repository.events).toHaveLength(1));
+  expect(repository.events[0].capacity).toBe(expected);
 });
 
 it('keeps all input values when persistence fails', async () => {

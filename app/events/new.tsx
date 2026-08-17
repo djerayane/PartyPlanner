@@ -37,13 +37,23 @@ export default function EventCreateScreen() {
     const trimmedName = name.trim();
     const trimmedDate = startsAt.trim();
     const trimmedCapacity = capacity.trim();
+    let parsedCapacity: number | null = null;
     if (!trimmedName) nextErrors.name = fr.eventForm.nameRequired;
     if (!trimmedDate) nextErrors.startsAt = fr.eventForm.dateRequired;
     else if (Number.isNaN(new Date(trimmedDate).getTime())) {
       nextErrors.startsAt = fr.eventForm.dateInvalid;
     }
-    if (trimmedCapacity && !/^[1-9]\d*$/.test(trimmedCapacity)) {
-      nextErrors.capacity = fr.eventForm.capacityInvalid;
+    if (trimmedCapacity) {
+      const numericCapacity = Number(trimmedCapacity);
+      if (
+        !/^\d+$/.test(trimmedCapacity) ||
+        !Number.isSafeInteger(numericCapacity) ||
+        numericCapacity <= 0
+      ) {
+        nextErrors.capacity = fr.eventForm.capacityInvalid;
+      } else {
+        parsedCapacity = numericCapacity;
+      }
     }
     setErrors(nextErrors);
     setSubmitError(false);
@@ -57,7 +67,7 @@ export default function EventCreateScreen() {
         name: trimmedName,
         startsAt: new Date(trimmedDate).toISOString(),
         location: location.trim() || null,
-        capacity: trimmedCapacity ? Number(trimmedCapacity) : null,
+        capacity: parsedCapacity,
         status: 'upcoming',
         createdAt: timestamp,
         updatedAt: timestamp,

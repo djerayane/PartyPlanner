@@ -8,33 +8,19 @@ import {
 import type { EventRecord } from '@/domain/types';
 
 import {
-  firstRunSettings,
   makeEvent,
   makeRegistration,
   TestRepository,
 } from './test-repository';
 
 const mockPush = jest.fn();
-const mockReplace = jest.fn();
 
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: mockPush, replace: mockReplace }),
+  useRouter: () => ({ push: mockPush }),
 }));
 
 beforeEach(() => {
   mockPush.mockClear();
-  mockReplace.mockClear();
-});
-
-it('redirects the first database run to onboarding', async () => {
-  const repository = new TestRepository({ settings: firstRunSettings });
-  render(
-    <AppServicesProvider initialize={async () => repository}>
-      <HomeScreen />
-    </AppServicesProvider>,
-  );
-
-  await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/onboarding'));
 });
 
 it('renders database-backed registration and expected-person summaries', async () => {
