@@ -16,13 +16,13 @@ Design read: an accessibility-first native product for a non-technical organizer
 - `MOTION_INTENSITY: 2`
 - `VISUAL_DENSITY: 4`
 
-The application uses a pale neutral background, charcoal text, and one deep-blue interactive accent. Green, orange, and red are reserved for semantic success, warning, and refusal states. Cards and controls use one consistent soft radius scale. Essential touch targets are at least 48 by 48 density-independent pixels. Important icons always have text labels. Typography respects Android font scaling. The app follows the device light or dark appearance setting.
+The application uses a pale neutral background, charcoal text, and one deep-blue interactive accent. Green, orange, and red are reserved for semantic success, warning, and refusal states. Cards and controls use one consistent soft radius scale. Essential touch targets are at least 48 by 48 density-independent pixels. Important icons always have text labels. Typography respects Android font scaling. Guest lists lead with names and use phone numbers as secondary information or as a fallback. The app follows the device light or dark appearance setting.
 
 Animation is limited to brief feedback and state transitions. No workflow depends on animation, color alone, a hidden gesture, or an unlabeled icon.
 
 ## Technical architecture
 
-The app uses Expo, React Native, TypeScript, and Expo Router. SQLite is the local source of truth. Application services isolate persistence, phone normalization, capacity rules, QR token handling, incoming Android shares, invitation generation, and outgoing sharing from the screen components.
+The app uses Expo, React Native, TypeScript, and Expo Router. SQLite is the local source of truth. Application services isolate persistence, phone normalization, optional contact lookup, capacity rules, QR token handling, incoming Android shares, invitation generation, and outgoing sharing from the screen components.
 
 Receiving content from the Android share menu requires an Android `ACTION_SEND` intent filter and native integration supplied through an Expo config plugin or compatible native module. Development and production therefore use custom Expo builds rather than Expo Go. Manual paste is always available as a fallback.
 
@@ -49,6 +49,7 @@ Capacity counts expected people, not registrations. Each registration contribute
 - Sequential entry number, unique within the event
 - Normalized phone number
 - Optional display name
+- Optional name captured from a shared Android contact
 - Non-negative additional-guest count
 - Random QR token, unique across the local database
 - Created and updated timestamps
@@ -56,6 +57,15 @@ Capacity counts expected people, not registrations. Each registration contribute
 Entry numbering starts at 1 for each event and increases transactionally. Deleted registrations do not cause old numbers to be reused. A normalized phone number is unique within an event unless a future migration explicitly changes that rule.
 
 The QR payload contains a version marker and a random token. It does not contain a phone number, name, entry number, or other directly identifying information.
+
+Guest presentation resolves a primary label in this order:
+
+1. A display name explicitly entered or edited in PartyPlanner
+2. The current Android contact name for the normalized phone number when optional contact access is enabled
+3. A name captured from the contact shared into PartyPlanner
+4. The formatted phone number
+
+The phone number remains visible as secondary text when a name is shown. Contact lookup is a presentation enhancement and never changes registration identity, which remains based on the normalized phone number.
 
 ### Attendance
 
@@ -77,6 +87,7 @@ The blocklist applies only inside PartyPlanner. It does not block contacts in Wh
 ### Settings
 
 - Default phone country, initially selected during onboarding
+- Whether optional Android contact lookup is enabled
 - Editable French invitation message template
 - Editable French block-explanation message template
 - Optional persistent Android document-folder permission for automatic backups
@@ -88,8 +99,8 @@ The default country is used to interpret local phone formats. The app stores and
 
 1. In WhatsApp, the organizer shares a message or contact through Android's Share menu and selects PartyPlanner.
 2. PartyPlanner extracts plausible phone numbers from the shared content.
-3. If one number is found, the registration form opens with it prefilled. If several are found, the organizer chooses one. If none is found, the phone field is focused and ready for paste or typing.
-4. The organizer selects an event, verifies or adds an optional name, and chooses the number of additional guests.
+3. If one number is found, the registration form opens with it prefilled. If several are found, the organizer chooses one. If none is found, the phone field is focused and ready for paste or typing. A name included in a shared contact is captured with the selected number.
+4. If optional contact access is enabled, PartyPlanner looks up the normalized number and proposes the matching Android contact name. The organizer selects an event, verifies or overrides the optional name, and chooses the number of additional guests.
 5. The app validates the number, checks for an existing registration, checks the internal blocklist, and calculates the resulting event attendance total.
 6. A duplicate opens the existing registration instead of silently creating another. A blocked number requires an override. A capacity overrun requires a separate, highly visible confirmation showing both the proposed total and the configured limit.
 7. SQLite transactionally creates the registration, assigns the next entry number, and stores a random QR token.
@@ -115,7 +126,7 @@ The current capacity state uses direct copy such as `46 personnes prévues sur 5
 
 ## Guest list and registration details
 
-The guest list can be filtered by `Tous`, `Arrivés`, and `Absents`. Each row shows the entry number, display name or phone number, total party size, and attendance state. Selecting a row opens registration details.
+The guest list can be filtered by `Tous`, `Arrivés`, and `Absents`. Each row shows the entry number, resolved guest name as the primary label, phone number as secondary text, total party size, and attendance state. If no name is available, the phone number becomes the primary label and is not repeated. Selecting a row opens registration details.
 
 Registration details allow the organizer to:
 
@@ -172,6 +183,7 @@ The backup service is designed behind a storage-destination interface so a futur
 - Database write failure leaves the form content intact and offers Retry.
 - Invitation rendering or outgoing sharing failure leaves the saved registration intact and exposes Resend.
 - Camera permission denial explains how to grant access and keeps manual entry available.
+- Contacts permission denial leaves phone-based registration fully usable and offers a later Settings action to enable it.
 - Restore failure is non-destructive and gives a concrete reason when available.
 - Cloud backup failure leaves local changes intact, displays a non-blocking status, and retries later.
 
@@ -181,6 +193,8 @@ Guest data stays in the app's private SQLite database unless the organizer enabl
 
 Automatic backup is opt-in and requires an explicit folder choice. PartyPlanner accesses only the selected document location through the permission granted by Android. It does not request broad Google Drive account access. Because MVP backup files are not encrypted by PartyPlanner, the consent screen states that anyone with access to the selected folder may be able to read its guest data.
 
+Android contact access is optional and requested only when the organizer enables automatic name lookup. PartyPlanner queries contacts locally by normalized phone number and does not copy the address book into its database or backup. Disabling or revoking access removes live contact-name enhancement without deleting registrations. Names explicitly saved in PartyPlanner and names captured from shared contacts remain part of their registrations and backups.
+
 Destructive actions require confirmation. Capacity overrides, blocklist overrides, and blocked check-in overrides are explicit and auditable in the immediate UI. The app never claims to send or block something in WhatsApp automatically.
 
 ## Testing strategy
@@ -188,6 +202,7 @@ Destructive actions require confirmation. Capacity overrides, blocklist override
 Unit tests cover:
 
 - Phone normalization and equivalent-number comparison
+- Guest display-name priority with and without contact permission
 - Per-event sequential numbering and concurrency safety
 - Duplicate registration detection
 - Additional-guest totals
@@ -201,7 +216,7 @@ Unit tests cover:
 
 Integration tests cover SQLite transactions and repository behavior. Component tests cover French validation messages, capacity warning actions, blocked-number warnings, check-in states, and persistence of a registration when invitation sharing is canceled.
 
-Android device verification covers incoming WhatsApp text and contact shares, number extraction, outgoing QR image sharing, camera permission and scanning, offline operation, system back navigation, dark appearance, enlarged text, screen-reader labels, persistent Google Drive folder access, automatic backup retry, and restore on a fresh installation.
+Android device verification covers incoming WhatsApp text and contact shares, number and shared-name extraction, optional contact permission, live contact-name lookup and revocation fallback, outgoing QR image sharing, camera permission and scanning, offline operation, system back navigation, dark appearance, enlarged text, screen-reader labels, persistent Google Drive folder access, automatic backup retry, and restore on a fresh installation.
 
 ## Explicitly excluded from the MVP
 
@@ -218,4 +233,4 @@ Android device verification covers incoming WhatsApp text and contact shares, nu
 
 ## Acceptance criteria
 
-The MVP is complete when an organizer can create a capacity-limited event, add a primary guest with optional additional guests through either Android sharing or manual entry, share a French invitation containing an entry number and QR code, check that registration in by QR or number, identify no-shows, add selected phones to an internal blocklist, and encounter clear override warnings for future blocked registrations and capacity overruns. These workflows must continue to work without network access and survive an application restart. When automatic backup is enabled, changes must be written to the selected Google Drive folder when it is available, failures must remain non-blocking and retryable, and a fresh installation must be able to restore a valid backup through the Android document picker.
+The MVP is complete when an organizer can create a capacity-limited event, add a primary guest with optional additional guests through either Android sharing or manual entry, see contact names ahead of phone numbers when optional contact access is granted, share a French invitation containing an entry number and QR code, check that registration in by QR or number, identify no-shows, add selected phones to an internal blocklist, and encounter clear override warnings for future blocked registrations and capacity overruns. These workflows must continue to work without network access and survive an application restart. When automatic backup is enabled, changes must be written to the selected Google Drive folder when it is available, failures must remain non-blocking and retryable, and a fresh installation must be able to restore a valid backup through the Android document picker.
