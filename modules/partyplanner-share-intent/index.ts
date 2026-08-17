@@ -10,9 +10,13 @@ export interface NativeSubscription {
   remove(): void;
 }
 
-interface PartyPlannerShareIntentNativeModule {
+export interface PartyPlannerShareIntentNativeModule {
   getInitialShare(): Promise<NativeSharePayload | null>;
   clearInitialShare(token: string): Promise<boolean>;
+  shareInvitation?(
+    imageUri: string,
+    message: string,
+  ): Promise<'shared' | 'cancelled'>;
   addListener(
     eventName: 'onShareReceived',
     listener: (payload: NativeSharePayload) => void,

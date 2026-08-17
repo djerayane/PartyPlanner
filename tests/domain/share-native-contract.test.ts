@@ -26,4 +26,14 @@ describe('native share lifecycle contract', () => {
     expect(moduleSource).toContain('PartyPlannerShareStore.acknowledge(token)');
     expect(moduleSource).toContain('consumeAcknowledgedLaunchIntent(token)');
   });
+
+  test('sends invitation PNG and text through one Android ACTION_SEND chooser', () => {
+    expect(moduleSource).toMatch(/AsyncFunction\("shareInvitation"\)/);
+    expect(moduleSource).toContain('Intent.ACTION_SEND');
+    expect(moduleSource).toContain('"image/png"');
+    expect(moduleSource).toContain('Intent.EXTRA_STREAM');
+    expect(moduleSource).toContain('Intent.EXTRA_TEXT');
+    expect(moduleSource).toContain('FileProvider.getUriForFile');
+    expect(moduleSource).toContain('Intent.createChooser');
+  });
 });

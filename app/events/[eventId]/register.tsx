@@ -200,7 +200,10 @@ export default function RegisterGuestScreen() {
         updatedAt: timestamp,
       });
       refreshAppData();
-      router.replace(`/registrations/${registration.id}` as Href);
+      router.replace({
+        pathname: '/registrations/[registrationId]',
+        params: { autoShare: '1', registrationId: registration.id },
+      } as Href);
     } catch (error) {
       if (
         error

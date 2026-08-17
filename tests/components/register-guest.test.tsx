@@ -119,7 +119,10 @@ it('keeps shared values editable and registers by phone after contact permission
     sharedContactName: 'Camille partagée',
     additionalGuests: 0,
   });
-  expect(mockReplace).toHaveBeenCalledWith('/registrations/generated-1');
+  expect(mockReplace).toHaveBeenCalledWith({
+    pathname: '/registrations/[registrationId]',
+    params: { autoShare: '1', registrationId: 'generated-1' },
+  });
 });
 
 it('opens the existing registration when the normalized phone is a duplicate', async () => {
