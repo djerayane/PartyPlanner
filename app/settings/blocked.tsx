@@ -1,0 +1,180 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, StyleSheet, Text, View } from 'react-native';
+
+import { AppButton } from '@/components/AppButton';
+import { AppTextField } from '@/components/AppTextField';
+import { Screen } from '@/components/Screen';
+import { createExpoContactDirectory } from '@/contacts/contactDirectory';
+import { normalizePhone, type CountryCode } from '@/domain/phone';
+import type { BlockedPhoneRecord } from '@/domain/types';
+import { refreshAppData, useAppServices } from '@/state/appServices';
+import { useAppTheme } from '@/theme/tokens';
+
+function displayPhone(phone: string, country: CountryCode): string {
+  const normalized = normalizePhone(phone, country);
+  return normalized.kind === 'valid' ? normalized.display : phone;
+}
+
+export default function BlockedPhonesScreen() {
+  const services = useAppServices();
+  const theme = useAppTheme();
+  const [blocks, setBlocks] = useState<BlockedPhoneRecord[]>([]);
+  const [contactNames, setContactNames] = useState<Record<string, string | null>>({});
+  const [editingPhone, setEditingPhone] = useState<string | null>(null);
+  const [explanation, setExplanation] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const defaultCountry = (services.settings?.defaultCountry ?? 'FR') as CountryCode;
+  const contactsEnabled = services.settings?.contactLookupEnabled ?? false;
+  const directory = useMemo(
+    () => createExpoContactDirectory(defaultCountry),
+    [defaultCountry],
+  );
+
+  useEffect(() => {
+    if (!services.repository) return;
+    let active = true;
+    const load = async () => {
+      try {
+        directory.refresh();
+        const loadedBlocks = await services.repository!.listBlocks();
+        const names = contactsEnabled
+          ? await Promise.all(loadedBlocks.map((block) => directory.resolveByPhone(block.phoneE164)))
+          : loadedBlocks.map(() => null);
+        if (!active) return;
+        setBlocks(loadedBlocks);
+        setContactNames(Object.fromEntries(
+          loadedBlocks.map((block, index) => [block.phoneE164, names[index]]),
+        ));
+        setError(false);
+      } catch {
+        if (active) setError(true);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [contactsEnabled, directory, services.repository]);
+
+  const startEditing = (block: BlockedPhoneRecord) => {
+    setEditingPhone(block.phoneE164);
+    setExplanation(block.explanation ?? '');
+  };
+
+  const save = async () => {
+    const block = blocks.find((entry) => entry.phoneE164 === editingPhone);
+    if (!block || !services.repository || saving) return;
+    setSaving(true);
+    try {
+      const [updated] = await services.repository.upsertBlocks([{
+        ...block,
+        explanation: explanation.trim() || null,
+      }]);
+      setBlocks((current) => current.map((entry) => (
+        entry.phoneE164 === block.phoneE164 ? updated : entry
+      )));
+      setEditingPhone(null);
+      refreshAppData();
+    } catch {
+      setError(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (phoneE164: string) => {
+    if (!services.repository) return;
+    try {
+      await services.repository.removeBlock(phoneE164);
+      setBlocks((current) => current.filter((block) => block.phoneE164 !== phoneE164));
+      refreshAppData();
+    } catch {
+      setError(true);
+    }
+  };
+
+  const confirmRemove = (phoneE164: string) => {
+    Alert.alert(
+      'Débloquer ce numéro ?',
+      'Ce numéro pourra de nouveau être inscrit sans autorisation spéciale.',
+      [
+        { text: 'Garder le blocage', style: 'cancel' },
+        { text: 'Débloquer', style: 'destructive', onPress: () => void remove(phoneE164) },
+      ],
+    );
+  };
+
+  if (services.status === 'loading' || loading) {
+    return <Screen><Text style={{ color: theme.text }}>Chargement en cours</Text></Screen>;
+  }
+
+  return (
+    <Screen scroll style={styles.content}>
+      <Text style={[styles.title, { color: theme.text }]}>Numéros bloqués</Text>
+      {error ? <Text style={{ color: theme.danger }}>Impossible de mettre à jour la liste.</Text> : null}
+      {blocks.length === 0 ? (
+        <Text style={{ color: theme.textMuted }}>Aucun numéro bloqué.</Text>
+      ) : blocks.map((block) => {
+        const phone = displayPhone(block.phoneE164, defaultCountry);
+        const contactName = contactNames[block.phoneE164];
+        const editLabel = contactName ?? phone;
+        const isEditing = editingPhone === block.phoneE164;
+        return (
+          <View key={block.phoneE164} style={[styles.card, {
+            backgroundColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: theme.radii.panel,
+          }]}>
+            {contactName ? <Text style={[styles.name, { color: theme.text }]}>{contactName}</Text> : null}
+            <Text selectable style={{ color: contactName ? theme.textMuted : theme.text }}>{phone}</Text>
+            {isEditing ? (
+              <>
+                <AppTextField
+                  label={`Explication pour ${phone}`}
+                  multiline
+                  onChangeText={setExplanation}
+                  style={styles.multiline}
+                  textAlignVertical="top"
+                  value={explanation}
+                />
+                <AppButton
+                  disabled={saving}
+                  label="Enregistrer les modifications"
+                  onPress={() => void save()}
+                />
+              </>
+            ) : (
+              <>
+                <Text style={{ color: theme.textMuted }}>
+                  {block.explanation ?? 'Aucune explication'}
+                </Text>
+                <AppButton
+                  accessibilityLabel={`Modifier l'explication de ${editLabel}`}
+                  label="Modifier l'explication"
+                  onPress={() => startEditing(block)}
+                />
+              </>
+            )}
+            <AppButton
+              accessibilityLabel={`Débloquer ${phone}`}
+              label="Débloquer"
+              onPress={() => confirmRemove(block.phoneE164)}
+            />
+          </View>
+        );
+      })}
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { borderWidth: 1, gap: 10, padding: 16 },
+  content: { gap: 16 },
+  multiline: { minHeight: 96, paddingTop: 14 },
+  name: { fontSize: 17, fontWeight: '700' },
+  title: { fontSize: 26, fontWeight: '800' },
+});

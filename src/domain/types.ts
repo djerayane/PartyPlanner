@@ -63,6 +63,12 @@ export interface BlockedPhoneRecord {
 
 export type UpsertBlockInput = BlockedPhoneRecord;
 
+export interface CloseEventWithBlocksInput {
+  eventId: string;
+  blocks: UpsertBlockInput[];
+  updatedAt: string;
+}
+
 export type BackupStatus = 'disabled' | 'up_to_date' | 'pending' | 'failed';
 
 export interface AppSettings {

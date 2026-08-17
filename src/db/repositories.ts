@@ -2,6 +2,7 @@ import type {
   AppSettings,
   AttendanceRecord,
   BlockedPhoneRecord,
+  CloseEventWithBlocksInput,
   CreateEventInput,
   CreateRegistrationInput,
   EventRecord,
@@ -37,6 +38,7 @@ export interface PartyPlannerRepository {
   setAttendance(input: SetAttendanceInput): Promise<SetAttendanceResult>;
   clearAttendance(registrationId: string): Promise<void>;
   upsertBlocks(inputs: UpsertBlockInput[]): Promise<BlockedPhoneRecord[]>;
+  closeEventWithBlocks(input: CloseEventWithBlocksInput): Promise<EventRecord>;
   listBlocks(): Promise<BlockedPhoneRecord[]>;
   removeBlock(phoneE164: string): Promise<void>;
   getSettings(): Promise<AppSettings>;
@@ -454,6 +456,48 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
         if (row) records.push(mapBlockedPhone(row));
       }
       return records;
+    },
+
+    async closeEventWithBlocks(input) {
+      let closedEvent: EventRecord | null = null;
+      try {
+        await database.withExclusiveTransactionAsync(async (transaction) => {
+          const current = await transaction.getFirstAsync<EventRow>(
+            `SELECT ${EVENT_COLUMNS} FROM events WHERE id = ?`,
+            [input.eventId],
+          );
+          if (!current) throw notFound();
+
+          for (const block of input.blocks) {
+            await transaction.runAsync(
+              `INSERT INTO blocked_phones (
+                phone_e164, explanation, source_event_id, blocked_at
+              ) VALUES (?, ?, ?, ?)
+              ON CONFLICT(phone_e164) DO UPDATE SET
+                explanation = excluded.explanation,
+                source_event_id = excluded.source_event_id,
+                blocked_at = excluded.blocked_at`,
+              [block.phoneE164, block.explanation, block.sourceEventId, block.blockedAt],
+            );
+          }
+
+          await transaction.runAsync(
+            "UPDATE events SET status = 'closed', updated_at = ? WHERE id = ?",
+            [input.updatedAt, input.eventId],
+          );
+          const row = await transaction.getFirstAsync<EventRow>(
+            `SELECT ${EVENT_COLUMNS} FROM events WHERE id = ?`,
+            [input.eventId],
+          );
+          if (!row) throw notFound();
+          closedEvent = mapEvent(row);
+        });
+      } catch (error) {
+        if (isRepositoryError(error)) throw error;
+        throw constraint('Unable to close event');
+      }
+      if (!closedEvent) throw notFound();
+      return closedEvent;
     },
 
     async listBlocks() {

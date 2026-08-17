@@ -17,7 +17,12 @@ import {
   createPartyPlannerRepository,
   type PartyPlannerRepository,
 } from '@/db/repositories';
-import type { AppSettings, EventRecord, RegistrationRecord } from '@/domain/types';
+import type {
+  AppSettings,
+  EventRecord,
+  RegistrationRecord,
+  UpdateSettingsInput,
+} from '@/domain/types';
 import { fr } from '@/copy/fr';
 
 type ServiceStatus = 'loading' | 'ready' | 'error';
@@ -32,6 +37,7 @@ export interface AppServices {
   createId(): string;
   retryInitialization(): void;
   completeOnboarding(input: { defaultCountry: string }): Promise<void>;
+  updateSettings(input: UpdateSettingsInput): Promise<AppSettings>;
 }
 
 export interface UpcomingEventSummary {
@@ -149,19 +155,24 @@ export function AppServicesProvider({
     setAttempt((current) => current + 1);
   }, []);
 
-  const completeOnboarding = useCallback(async ({ defaultCountry }: { defaultCountry: string }) => {
+  const updateSettings = useCallback(async (input: UpdateSettingsInput) => {
     const activeRepository = repositoryRef.current;
     if (!activeRepository) throw new Error('Services unavailable');
-    const updatedSettings = await activeRepository.updateSettings({
+    const updatedSettings = await activeRepository.updateSettings(input);
+    if (mountedRef.current) setSettings(updatedSettings);
+    refreshAppData();
+    return updatedSettings;
+  }, []);
+
+  const completeOnboarding = useCallback(async ({ defaultCountry }: { defaultCountry: string }) => {
+    await updateSettings({
       defaultCountry,
       contactLookupEnabled: false,
       backupStatus: 'disabled',
       invitationMessageTemplate: fr.onboarding.defaultInvitationTemplate,
       blockExplanationMessageTemplate: fr.onboarding.defaultBlockExplanationTemplate,
     });
-    if (mountedRef.current) setSettings(updatedSettings);
-    refreshAppData();
-  }, []);
+  }, [updateSettings]);
 
   const value = useMemo<AppServices>(() => ({
     status,
@@ -173,7 +184,8 @@ export function AppServicesProvider({
     createId: idFactory,
     retryInitialization,
     completeOnboarding,
-  }), [clock, completeOnboarding, error, idFactory, repository, retryInitialization, settings, status]);
+    updateSettings,
+  }), [clock, completeOnboarding, error, idFactory, repository, retryInitialization, settings, status, updateSettings]);
 
   return <AppServicesContext.Provider value={value}>{children}</AppServicesContext.Provider>;
 }

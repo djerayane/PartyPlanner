@@ -130,6 +130,25 @@ export class TestRepository implements PartyPlannerRepository {
     return inputs;
   }
 
+  async closeEventWithBlocks(input: import('@/domain/types').CloseEventWithBlocksInput) {
+    const eventIndex = this.events.findIndex((event) => event.id === input.eventId);
+    if (eventIndex < 0) throw notFound;
+    const nextBlocks = this.blocks.map((block) => ({ ...block }));
+    for (const block of input.blocks) {
+      const index = nextBlocks.findIndex((entry) => entry.phoneE164 === block.phoneE164);
+      if (index >= 0) nextBlocks[index] = block;
+      else nextBlocks.push(block);
+    }
+    const event = {
+      ...this.events[eventIndex],
+      status: 'closed' as const,
+      updatedAt: input.updatedAt,
+    };
+    this.blocks.splice(0, this.blocks.length, ...nextBlocks);
+    this.events[eventIndex] = event;
+    return event;
+  }
+
   async listBlocks(): Promise<BlockedPhoneRecord[]> {
     return [...this.blocks];
   }

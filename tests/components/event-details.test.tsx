@@ -80,6 +80,7 @@ test('shows people totals, labeled actions, filter counts, and contact-aware gue
   expect(view.getByRole('button', { name: 'Ajouter un invité' })).toBeTruthy();
   expect(view.getByRole('button', { name: 'Scanner un QR' })).toBeTruthy();
   expect(view.getByRole('button', { name: 'Saisir un numéro' })).toBeTruthy();
+  expect(view.getByRole('button', { name: "Clôturer l'événement" })).toBeTruthy();
   expect(view.getByRole('button', { name: 'Tous 2' })).toBeTruthy();
   expect(view.getByRole('button', { name: 'Arrivés 1' })).toBeTruthy();
   expect(view.getByRole('button', { name: 'Absents 1' })).toBeTruthy();
@@ -99,6 +100,9 @@ test('shows people totals, labeled actions, filter counts, and contact-aware gue
     pathname: '/events/[eventId]/scan',
     params: { eventId: 'event-1', mode: 'qr' },
   });
+
+  fireEvent.press(view.getByRole('button', { name: "Clôturer l'événement" }));
+  expect(mockPush).toHaveBeenCalledWith('/events/event-1/close');
 });
 
 test('filters rows without changing the people-based counts', async () => {

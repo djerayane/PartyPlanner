@@ -150,6 +150,12 @@ export default function EventDetailsScreen() {
         />
         <AppButton label="Scanner un QR" onPress={() => openScanner('qr')} />
         <AppButton label="Saisir un numéro" onPress={() => openScanner('number')} />
+        {data.event.status !== 'closed' ? (
+          <AppButton
+            label="Clôturer l'événement"
+            onPress={() => router.push(`/events/${eventId}/close` as Href)}
+          />
+        ) : null}
       </View>
       <View accessibilityRole="tablist" style={styles.filters}>
         <AppButton

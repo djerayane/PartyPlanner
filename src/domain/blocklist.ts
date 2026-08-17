@@ -3,7 +3,7 @@ import type { BlockedPhoneRecord } from '@/domain/types';
 
 export type BlocklistRepository = Pick<
   PartyPlannerRepository,
-  'listRegistrations' | 'upsertBlocks'
+  'closeEventWithBlocks' | 'listRegistrations'
 >;
 
 export interface BlocklistDeps {
@@ -29,5 +29,10 @@ export async function blockNoShows(
       blockedAt,
     }));
 
-  return deps.repository.upsertBlocks(inputs);
+  await deps.repository.closeEventWithBlocks({
+    eventId: sourceEventId,
+    blocks: inputs,
+    updatedAt: blockedAt,
+  });
+  return inputs;
 }

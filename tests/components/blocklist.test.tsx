@@ -1,0 +1,185 @@
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Alert, TextInput } from 'react-native';
+
+import BlockedPhonesScreen from '../../app/settings/blocked';
+import MessageSettingsScreen from '../../app/settings/messages';
+import {
+  createExpoContactDirectory,
+  type ContactDirectory,
+} from '@/contacts/contactDirectory';
+import { fr } from '@/copy/fr';
+import { AppServicesProvider } from '@/state/appServices';
+
+import { completedSettings, TestRepository } from './test-repository';
+
+jest.mock('@/contacts/contactDirectory', () => ({
+  ...jest.requireActual('@/contacts/contactDirectory'),
+  createExpoContactDirectory: jest.fn(),
+}));
+
+beforeEach(() => {
+  jest.spyOn(Alert, 'alert').mockReset();
+});
+
+function makeDirectory(name: string | null): ContactDirectory {
+  return {
+    getPermission: async () => 'granted',
+    refresh: jest.fn(),
+    requestAccess: async () => 'granted',
+    resolveByPhone: jest.fn(async () => name),
+  };
+}
+
+function field(view: ReturnType<typeof render>, label: string) {
+  const input = view.UNSAFE_getAllByType(TextInput).find(
+    (candidate) => candidate.props.accessibilityLabel === label,
+  );
+  if (!input) throw new Error(`Missing labeled field: ${label}`);
+  return input;
+}
+
+function pressAlertAction(label: string) {
+  const actions = jest.mocked(Alert.alert).mock.calls.at(-1)?.[2];
+  const action = actions?.find((candidate) => candidate.text === label);
+  if (!action?.onPress) throw new Error(`Missing alert action: ${label}`);
+  action.onPress();
+}
+
+test('shows the current contact while edits preserve phone identity and block metadata', async () => {
+  const repository = new TestRepository({
+    settings: { ...completedSettings, contactLookupEnabled: true },
+  });
+  repository.blocks.push({
+    phoneE164: '+33612345678',
+    explanation: 'Absence non signalée',
+    sourceEventId: 'event-1',
+    blockedAt: '2026-09-12T23:00:00.000Z',
+  });
+  jest.mocked(createExpoContactDirectory).mockReturnValue(makeDirectory('Camille renommée'));
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <BlockedPhonesScreen />
+    </AppServicesProvider>,
+  );
+
+  expect(await view.findByText('Camille renommée')).toBeTruthy();
+  expect(view.getByText('06 12 34 56 78')).toBeTruthy();
+  expect(view.getByText('Absence non signalée')).toBeTruthy();
+  fireEvent.press(view.getByRole('button', { name: "Modifier l'explication de Camille renommée" }));
+  fireEvent.changeText(
+    field(view, 'Explication pour 06 12 34 56 78'),
+    'Nouvelle explication',
+  );
+  fireEvent.press(view.getByRole('button', { name: 'Enregistrer les modifications' }));
+
+  await waitFor(() => expect(repository.blocks[0]).toEqual({
+    phoneE164: '+33612345678',
+    explanation: 'Nouvelle explication',
+    sourceEventId: 'event-1',
+    blockedAt: '2026-09-12T23:00:00.000Z',
+  }));
+});
+
+test('requires confirmation before removing a phone block', async () => {
+  const repository = new TestRepository();
+  repository.blocks.push({
+    phoneE164: '+33612345678',
+    explanation: null,
+    sourceEventId: null,
+    blockedAt: '2026-09-12T23:00:00.000Z',
+  });
+  jest.mocked(createExpoContactDirectory).mockReturnValue(makeDirectory(null));
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <BlockedPhonesScreen />
+    </AppServicesProvider>,
+  );
+
+  const remove = await view.findByRole('button', { name: 'Débloquer 06 12 34 56 78' });
+  fireEvent.press(remove);
+  expect(Alert.alert).toHaveBeenCalledWith(
+    'Débloquer ce numéro ?',
+    expect.any(String),
+    expect.any(Array),
+  );
+  expect(repository.blocks).toHaveLength(1);
+
+  pressAlertAction('Débloquer');
+  await waitFor(() => expect(repository.blocks).toHaveLength(0));
+});
+
+test('validates invitation tokens and saves both French message templates', async () => {
+  const repository = new TestRepository({
+    settings: {
+      ...completedSettings,
+      invitationMessageTemplate:
+        'Invitation {eventName}, entrée {entryNumber}, groupe de {partySize}.',
+      blockExplanationMessageTemplate: 'Merci de contacter l’organisateur.',
+    },
+  });
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <MessageSettingsScreen />
+    </AppServicesProvider>,
+  );
+
+  const invitation = await waitFor(() => field(view, "Message d'invitation"));
+  const explanation = field(view, 'Explication facultative de blocage');
+  expect(invitation.props.multiline).toBe(true);
+  expect(explanation.props.multiline).toBe(true);
+
+  fireEvent.changeText(invitation, 'Invitation {eventName}');
+  fireEvent.changeText(explanation, 'Texte de blocage personnalisé');
+  fireEvent.press(view.getByRole('button', { name: 'Enregistrer les messages' }));
+  expect(await view.findByText('Ajoutez le jeton {entryNumber}.')).toBeTruthy();
+  expect(view.getByText('Ajoutez le jeton {partySize}.')).toBeTruthy();
+  expect(repository.settings.invitationMessageTemplate).toContain('{entryNumber}');
+
+  fireEvent.changeText(
+    invitation,
+    'Bienvenue à {eventName}. Entrée {entryNumber}. Groupe de {partySize}.',
+  );
+  fireEvent.press(view.getByRole('button', { name: 'Enregistrer les messages' }));
+
+  await waitFor(() => expect(repository.settings).toMatchObject({
+    invitationMessageTemplate:
+      'Bienvenue à {eventName}. Entrée {entryNumber}. Groupe de {partySize}.',
+    blockExplanationMessageTemplate: 'Texte de blocage personnalisé',
+  }));
+  expect(await view.findByText('Messages enregistrés.')).toBeTruthy();
+
+  view.rerender(
+    <AppServicesProvider initialize={async () => repository}>
+      <MessageSettingsScreen key="reopened" />
+    </AppServicesProvider>,
+  );
+  expect((await waitFor(() => field(view, "Message d'invitation"))).props.value)
+    .toBe('Bienvenue à {eventName}. Entrée {entryNumber}. Groupe de {partySize}.');
+});
+
+test('restores each editable message to its French default', async () => {
+  const repository = new TestRepository({
+    settings: {
+      ...completedSettings,
+      invitationMessageTemplate: 'Personnalisé {eventName} {entryNumber} {partySize}',
+      blockExplanationMessageTemplate: 'Blocage personnalisé',
+    },
+  });
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <MessageSettingsScreen />
+    </AppServicesProvider>,
+  );
+
+  await waitFor(() => field(view, "Message d'invitation"));
+  const restoreButtons = view.getAllByRole('button', {
+    name: 'Rétablir le texte par défaut',
+  });
+  fireEvent.press(restoreButtons[0]);
+  fireEvent.press(restoreButtons[1]);
+
+  expect(field(view, "Message d'invitation").props.value)
+    .toBe(fr.onboarding.defaultInvitationTemplate);
+  expect(field(view, 'Explication facultative de blocage').props.value)
+    .toBe(fr.onboarding.defaultBlockExplanationTemplate);
+});

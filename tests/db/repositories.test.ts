@@ -157,6 +157,35 @@ class DuplicateOnUpdateDatabase implements SqlDatabase {
   }
 }
 
+class FailEventClosureDatabase implements SqlDatabase {
+  constructor(private readonly delegate: SqlDatabase) {}
+
+  execAsync(source: string): Promise<void> {
+    return this.delegate.execAsync(source);
+  }
+
+  runAsync(source: string, parameters: SqlParameters = []): Promise<SqlRunResult> {
+    if (source.includes("SET status = 'closed'")) {
+      throw new Error('simulated event update failure');
+    }
+    return this.delegate.runAsync(source, parameters);
+  }
+
+  getFirstAsync<T>(source: string, parameters: SqlParameters = []): Promise<T | null> {
+    return this.delegate.getFirstAsync<T>(source, parameters);
+  }
+
+  getAllAsync<T>(source: string, parameters: SqlParameters = []): Promise<T[]> {
+    return this.delegate.getAllAsync<T>(source, parameters);
+  }
+
+  withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>): Promise<void> {
+    return this.delegate.withExclusiveTransactionAsync((transaction) =>
+      task(new FailEventClosureDatabase(transaction)),
+    );
+  }
+}
+
 const firstEvent: CreateEventInput = {
   id: 'event-1',
   name: 'Anniversaire de Léa',
@@ -233,6 +262,58 @@ describe('PartyPlannerRepository transactions', () => {
         qrToken: 'qr-token-2',
       }),
     ).rejects.toEqual({ code: 'DUPLICATE_REGISTRATION', registrationId: 'r1' });
+  });
+
+  test('upserts selected phone blocks and closes the event in one transaction', async () => {
+    await repo.upsertBlocks([{
+      phoneE164: '+33611111111',
+      explanation: 'Ancienne explication',
+      sourceEventId: secondEvent.id,
+      blockedAt: '2026-07-01T10:00:00.000Z',
+    }]);
+
+    await expect(repo.closeEventWithBlocks({
+      eventId: firstEvent.id,
+      blocks: [{
+        phoneE164: '+33611111111',
+        explanation: 'Absence non signalée',
+        sourceEventId: firstEvent.id,
+        blockedAt: '2026-09-12T23:00:00.000Z',
+      }],
+      updatedAt: '2026-09-12T23:00:00.000Z',
+    })).resolves.toMatchObject({
+      id: firstEvent.id,
+      status: 'closed',
+      updatedAt: '2026-09-12T23:00:00.000Z',
+    });
+    await expect(repo.listBlocks()).resolves.toEqual([{
+      phoneE164: '+33611111111',
+      explanation: 'Absence non signalée',
+      sourceEventId: firstEvent.id,
+      blockedAt: '2026-09-12T23:00:00.000Z',
+    }]);
+  });
+
+  test('rolls back phone blocks when event closure fails', async () => {
+    const failingRepository = createPartyPlannerRepository(
+      new FailEventClosureDatabase(database),
+    );
+
+    await expect(failingRepository.closeEventWithBlocks({
+      eventId: firstEvent.id,
+      blocks: [{
+        phoneE164: '+33611111111',
+        explanation: null,
+        sourceEventId: firstEvent.id,
+        blockedAt: '2026-09-12T23:00:00.000Z',
+      }],
+      updatedAt: '2026-09-12T23:00:00.000Z',
+    })).rejects.toEqual({
+      code: 'CONSTRAINT',
+      message: 'Unable to close event',
+    });
+    await expect(repo.listBlocks()).resolves.toEqual([]);
+    await expect(repo.getEvent(firstEvent.id)).resolves.toMatchObject({ status: 'upcoming' });
   });
 
   test('does not reuse an entry number after its registration is deleted', async () => {

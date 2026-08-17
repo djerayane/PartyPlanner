@@ -1,5 +1,10 @@
 import { blockNoShows, type BlocklistRepository } from '@/domain/blocklist';
-import type { BlockedPhoneRecord, RegistrationRecord } from '@/domain/types';
+import type {
+  BlockedPhoneRecord,
+  CloseEventWithBlocksInput,
+  EventRecord,
+  RegistrationRecord,
+} from '@/domain/types';
 
 const registrations: RegistrationRecord[] = [
   {
@@ -30,6 +35,7 @@ const registrations: RegistrationRecord[] = [
 
 class MemoryBlocklistRepository implements BlocklistRepository {
   blocks: BlockedPhoneRecord[] = [];
+  closedEvent: EventRecord | null = null;
 
   async listRegistrations(eventId: string): Promise<RegistrationRecord[]> {
     return registrations.filter((registration) => registration.eventId === eventId);
@@ -38,6 +44,21 @@ class MemoryBlocklistRepository implements BlocklistRepository {
   async upsertBlocks(inputs: BlockedPhoneRecord[]): Promise<BlockedPhoneRecord[]> {
     this.blocks = inputs;
     return inputs;
+  }
+
+  async closeEventWithBlocks(input: CloseEventWithBlocksInput): Promise<EventRecord> {
+    this.blocks = input.blocks;
+    this.closedEvent = {
+      id: input.eventId,
+      name: 'Fête',
+      startsAt: '2026-09-12T18:30:00.000Z',
+      location: null,
+      capacity: null,
+      status: 'closed',
+      createdAt: '2026-08-17T10:00:00.000Z',
+      updatedAt: input.updatedAt,
+    };
+    return this.closedEvent;
   }
 }
 
@@ -66,6 +87,11 @@ describe('blockNoShows', () => {
         blockedAt: '2026-08-17T22:00:00.000Z',
       },
     ]);
+    expect(repository.closedEvent).toMatchObject({
+      id: 'event-1',
+      status: 'closed',
+      updatedAt: '2026-08-17T22:00:00.000Z',
+    });
   });
 
   test('ignores duplicate IDs and unknown registrations', async () => {
