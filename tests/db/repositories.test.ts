@@ -265,6 +265,7 @@ describe('PartyPlannerRepository transactions', () => {
   });
 
   test('upserts selected phone blocks and closes the event in one transaction', async () => {
+    await repo.createRegistration(baseInput);
     await repo.upsertBlocks([{
       phoneE164: '+33611111111',
       explanation: 'Ancienne explication',
@@ -274,17 +275,23 @@ describe('PartyPlannerRepository transactions', () => {
 
     await expect(repo.closeEventWithBlocks({
       eventId: firstEvent.id,
+      selectedRegistrationIds: [baseInput.id],
+      expectedCount: 1,
+      explanation: 'Absence non signalée',
+      updatedAt: '2026-09-12T23:00:00.000Z',
+    })).resolves.toMatchObject({
+      kind: 'closed',
+      event: {
+        id: firstEvent.id,
+        status: 'closed',
+        updatedAt: '2026-09-12T23:00:00.000Z',
+      },
       blocks: [{
         phoneE164: '+33611111111',
         explanation: 'Absence non signalée',
         sourceEventId: firstEvent.id,
         blockedAt: '2026-09-12T23:00:00.000Z',
       }],
-      updatedAt: '2026-09-12T23:00:00.000Z',
-    })).resolves.toMatchObject({
-      id: firstEvent.id,
-      status: 'closed',
-      updatedAt: '2026-09-12T23:00:00.000Z',
     });
     await expect(repo.listBlocks()).resolves.toEqual([{
       phoneE164: '+33611111111',
@@ -295,23 +302,55 @@ describe('PartyPlannerRepository transactions', () => {
   });
 
   test('rolls back phone blocks when event closure fails', async () => {
+    await repo.createRegistration(baseInput);
     const failingRepository = createPartyPlannerRepository(
       new FailEventClosureDatabase(database),
     );
 
     await expect(failingRepository.closeEventWithBlocks({
       eventId: firstEvent.id,
-      blocks: [{
-        phoneE164: '+33611111111',
-        explanation: null,
-        sourceEventId: firstEvent.id,
-        blockedAt: '2026-09-12T23:00:00.000Z',
-      }],
+      selectedRegistrationIds: [baseInput.id],
+      expectedCount: 1,
+      explanation: null,
       updatedAt: '2026-09-12T23:00:00.000Z',
     })).rejects.toEqual({
       code: 'CONSTRAINT',
       message: 'Unable to close event',
     });
+    await expect(repo.listBlocks()).resolves.toEqual([]);
+    await expect(repo.getEvent(firstEvent.id)).resolves.toMatchObject({ status: 'upcoming' });
+  });
+
+  test('returns a typed stale selection without writes when a selected guest has checked in', async () => {
+    await repo.createRegistration(baseInput);
+    await repo.setAttendance({
+      registrationId: baseInput.id,
+      checkedInAt: '2026-09-12T22:59:00.000Z',
+      method: 'entry_number',
+    });
+
+    await expect(repo.closeEventWithBlocks({
+      eventId: firstEvent.id,
+      selectedRegistrationIds: [baseInput.id],
+      expectedCount: 1,
+      explanation: 'Absence non signalée',
+      updatedAt: '2026-09-12T23:00:00.000Z',
+    })).resolves.toEqual({ kind: 'stale-selection' });
+    await expect(repo.listBlocks()).resolves.toEqual([]);
+    await expect(repo.getEvent(firstEvent.id)).resolves.toMatchObject({ status: 'upcoming' });
+  });
+
+  test('returns a typed stale selection without writes when a selected registration was deleted', async () => {
+    await repo.createRegistration(baseInput);
+    await repo.deleteRegistration(baseInput.id);
+
+    await expect(repo.closeEventWithBlocks({
+      eventId: firstEvent.id,
+      selectedRegistrationIds: [baseInput.id],
+      expectedCount: 1,
+      explanation: null,
+      updatedAt: '2026-09-12T23:00:00.000Z',
+    })).resolves.toEqual({ kind: 'stale-selection' });
     await expect(repo.listBlocks()).resolves.toEqual([]);
     await expect(repo.getEvent(firstEvent.id)).resolves.toMatchObject({ status: 'upcoming' });
   });
@@ -566,6 +605,25 @@ describe('PartyPlannerRepository transactions', () => {
         blockedAt: '2026-09-13T09:00:00.000Z',
       },
     ]);
+  });
+
+  test('updates only a block explanation and preserves current provenance', async () => {
+    await repo.upsertBlocks([{
+      phoneE164: '+33611111111',
+      explanation: 'Ancienne explication',
+      sourceEventId: secondEvent.id,
+      blockedAt: '2026-10-01T10:00:00.000Z',
+    }]);
+
+    await expect(repo.updateBlockExplanation(
+      '+33611111111',
+      'Nouvelle explication',
+    )).resolves.toEqual({
+      phoneE164: '+33611111111',
+      explanation: 'Nouvelle explication',
+      sourceEventId: secondEvent.id,
+      blockedAt: '2026-10-01T10:00:00.000Z',
+    });
   });
 
   test('reads defaults and persists partial settings updates including nullable values', async () => {

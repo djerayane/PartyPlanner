@@ -84,6 +84,7 @@ export default function RegistrationDetailsScreen() {
   const services = useAppServices();
   const theme = useAppTheme();
   const cardRef = useRef<View>(null);
+  const shareTemplateRef = useRef<string | undefined>(undefined);
   const autoShareClaimedRegistrationIdRef = useRef<string | null>(null);
   const detailRequestRef = useRef(0);
   const phoneContactRequestRef = useRef(0);
@@ -106,6 +107,7 @@ export default function RegistrationDetailsScreen() {
   const [attendanceBusy, setAttendanceBusy] = useState(false);
   const defaultCountry = (services.settings?.defaultCountry ?? 'FR') as CountryCode;
   const contactsEnabled = services.settings?.contactLookupEnabled ?? false;
+  const invitationMessageTemplate = services.settings?.invitationMessageTemplate;
   const directory = useMemo(
     () => createExpoContactDirectory(defaultCountry),
     [defaultCountry],
@@ -178,12 +180,13 @@ export default function RegistrationDetailsScreen() {
       if (!current) throw new Error('Registration unavailable');
       setData(current);
       setLoadingError(false);
+      shareTemplateRef.current = invitationMessageTemplate;
       setShareData(current);
     } catch {
       setSharing(false);
       setShareError(true);
     }
-  }, [readCurrent, sharing]);
+  }, [invitationMessageTemplate, readCurrent, sharing]);
 
   const retryLoad = useCallback(async () => {
     setLoadingError(false);
@@ -209,7 +212,11 @@ export default function RegistrationDetailsScreen() {
     let active = true;
     const openShare = async () => {
       try {
-        const message = buildInvitationMessage(shareData.event, shareData.registration);
+        const message = buildInvitationMessage(
+          shareData.event,
+          shareData.registration,
+          shareTemplateRef.current,
+        );
         let imageUri: string | null = null;
         try {
           imageUri = await renderInvitationImage(cardRef);

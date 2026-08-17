@@ -1,5 +1,5 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
@@ -29,6 +29,7 @@ export default function CloseEventScreen() {
   const services = useAppServices();
   const theme = useAppTheme();
   const explanationInitializedRef = useRef(false);
+  const loadRequestRef = useRef(0);
   const [event, setEvent] = useState<EventRecord | null>(null);
   const [noShows, setNoShows] = useState<RegistrationRecord[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -37,44 +38,52 @@ export default function CloseEventScreen() {
   const [loadError, setLoadError] = useState(false);
   const [closing, setClosing] = useState(false);
   const [closeError, setCloseError] = useState(false);
+  const [staleSelection, setStaleSelection] = useState(false);
   const [closed, setClosed] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [shareStatus, setShareStatus] = useState<'shared' | 'cancelled' | 'error' | null>(null);
   const defaultCountry = (services.settings?.defaultCountry ?? 'FR') as CountryCode;
+  const blockExplanationTemplate = services.settings?.blockExplanationMessageTemplate;
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!services.repository || !eventId) return;
-    let active = true;
+    const request = ++loadRequestRef.current;
     const repository = services.repository;
-    const load = async () => {
-      try {
-        const [loadedEvent, registrations] = await Promise.all([
-          repository.getEvent(eventId),
-          repository.listRegistrations(eventId),
-        ]);
-        if (!loadedEvent) throw new Error('Event unavailable');
-        const attendance = await Promise.all(
-          registrations.map((registration) => repository.getAttendance(registration.id)),
-        );
-        if (!active) return;
-        setEvent(loadedEvent);
-        setNoShows(registrations.filter((registration, index) => !attendance[index]));
-        if (!explanationInitializedRef.current) {
-          explanationInitializedRef.current = true;
-          setExplanation(services.settings?.blockExplanationMessageTemplate ?? '');
-        }
-        setLoadError(false);
-      } catch {
-        if (active) setLoadError(true);
-      } finally {
-        if (active) setLoading(false);
+    try {
+      const [loadedEvent, registrations] = await Promise.all([
+        repository.getEvent(eventId),
+        repository.listRegistrations(eventId),
+      ]);
+      if (!loadedEvent) throw new Error('Event unavailable');
+      const attendance = await Promise.all(
+        registrations.map((registration) => repository.getAttendance(registration.id)),
+      );
+      if (request !== loadRequestRef.current) return;
+      const nextNoShows = registrations.filter((registration, index) => !attendance[index]);
+      const nextNoShowIds = new Set(nextNoShows.map((registration) => registration.id));
+      setEvent(loadedEvent);
+      setNoShows(nextNoShows);
+      setSelectedIds((current) => new Set(
+        [...current].filter((registrationId) => nextNoShowIds.has(registrationId)),
+      ));
+      if (!explanationInitializedRef.current) {
+        explanationInitializedRef.current = true;
+        setExplanation(blockExplanationTemplate ?? '');
       }
-    };
+      setLoadError(false);
+    } catch {
+      if (request === loadRequestRef.current) setLoadError(true);
+    } finally {
+      if (request === loadRequestRef.current) setLoading(false);
+    }
+  }, [blockExplanationTemplate, eventId, services.repository]);
+
+  useFocusEffect(useCallback(() => {
     void load();
     return () => {
-      active = false;
+      loadRequestRef.current += 1;
     };
-  }, [eventId, services.repository, services.settings?.blockExplanationMessageTemplate]);
+  }, [load]));
 
   const toggle = (registrationId: string) => {
     setSelectedIds((current) => {
@@ -98,12 +107,17 @@ export default function CloseEventScreen() {
     setClosing(true);
     setCloseError(false);
     try {
-      await blockNoShows(
+      const result = await blockNoShows(
         [...selectedIds],
         explanation.trim() || null,
         eventId,
         { now: services.now, repository: services.repository },
       );
+      if (result.kind === 'stale-selection') {
+        setStaleSelection(true);
+        await load();
+        return;
+      }
       setClosed(true);
       refreshAppData();
     } catch {
@@ -200,6 +214,11 @@ export default function CloseEventScreen() {
         Le partage reste facultatif et demandera une action séparée après la clôture.
       </Text>
       {closeError ? <Text style={{ color: theme.danger }}>Impossible de clôturer l’événement.</Text> : null}
+      {staleSelection ? (
+        <Text accessibilityRole="alert" style={{ color: theme.warning }}>
+          La sélection a changé. Vérifiez les absents avant de confirmer.
+        </Text>
+      ) : null}
       <AppButton disabled={closing} label={closeLabel(selectedIds.size)} onPress={confirmClose} />
     </Screen>
   );

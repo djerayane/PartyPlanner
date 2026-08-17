@@ -1,9 +1,9 @@
 import type { PartyPlannerRepository } from '@/db/repositories';
-import type { BlockedPhoneRecord } from '@/domain/types';
+import type { CloseEventWithBlocksResult } from '@/domain/types';
 
 export type BlocklistRepository = Pick<
   PartyPlannerRepository,
-  'closeEventWithBlocks' | 'listRegistrations'
+  'closeEventWithBlocks'
 >;
 
 export interface BlocklistDeps {
@@ -16,23 +16,13 @@ export async function blockNoShows(
   explanation: string | null,
   sourceEventId: string,
   deps: BlocklistDeps,
-): Promise<BlockedPhoneRecord[]> {
-  const selectedIds = new Set(registrationIds);
-  const registrations = await deps.repository.listRegistrations(sourceEventId);
+): Promise<CloseEventWithBlocksResult> {
   const blockedAt = deps.now();
-  const inputs = registrations
-    .filter((registration) => selectedIds.has(registration.id))
-    .map((registration) => ({
-      phoneE164: registration.phoneE164,
-      explanation,
-      sourceEventId,
-      blockedAt,
-    }));
-
-  await deps.repository.closeEventWithBlocks({
+  return deps.repository.closeEventWithBlocks({
     eventId: sourceEventId,
-    blocks: inputs,
+    selectedRegistrationIds: [...registrationIds],
+    expectedCount: registrationIds.length,
+    explanation,
     updatedAt: blockedAt,
   });
-  return inputs;
 }

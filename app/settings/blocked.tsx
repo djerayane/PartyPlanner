@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
@@ -18,6 +19,7 @@ function displayPhone(phone: string, country: CountryCode): string {
 export default function BlockedPhonesScreen() {
   const services = useAppServices();
   const theme = useAppTheme();
+  const requestRef = useRef(0);
   const [blocks, setBlocks] = useState<BlockedPhoneRecord[]>([]);
   const [contactNames, setContactNames] = useState<Record<string, string | null>>({});
   const [editingPhone, setEditingPhone] = useState<string | null>(null);
@@ -32,33 +34,35 @@ export default function BlockedPhonesScreen() {
     [defaultCountry],
   );
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!services.repository) return;
-    let active = true;
-    const load = async () => {
-      try {
-        directory.refresh();
-        const loadedBlocks = await services.repository!.listBlocks();
-        const names = contactsEnabled
-          ? await Promise.all(loadedBlocks.map((block) => directory.resolveByPhone(block.phoneE164)))
-          : loadedBlocks.map(() => null);
-        if (!active) return;
-        setBlocks(loadedBlocks);
-        setContactNames(Object.fromEntries(
-          loadedBlocks.map((block, index) => [block.phoneE164, names[index]]),
-        ));
-        setError(false);
-      } catch {
-        if (active) setError(true);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
+    const request = ++requestRef.current;
+    const repository = services.repository;
+    try {
+      directory.refresh();
+      const loadedBlocks = await repository.listBlocks();
+      const names = contactsEnabled
+        ? await Promise.all(loadedBlocks.map((block) => directory.resolveByPhone(block.phoneE164)))
+        : loadedBlocks.map(() => null);
+      if (request !== requestRef.current) return;
+      setBlocks(loadedBlocks);
+      setContactNames(Object.fromEntries(
+        loadedBlocks.map((block, index) => [block.phoneE164, names[index]]),
+      ));
+      setError(false);
+    } catch {
+      if (request === requestRef.current) setError(true);
+    } finally {
+      if (request === requestRef.current) setLoading(false);
+    }
+  }, [contactsEnabled, directory, services.repository]);
+
+  useFocusEffect(useCallback(() => {
     void load();
     return () => {
-      active = false;
+      requestRef.current += 1;
     };
-  }, [contactsEnabled, directory, services.repository]);
+  }, [load]));
 
   const startEditing = (block: BlockedPhoneRecord) => {
     setEditingPhone(block.phoneE164);
@@ -70,10 +74,10 @@ export default function BlockedPhonesScreen() {
     if (!block || !services.repository || saving) return;
     setSaving(true);
     try {
-      const [updated] = await services.repository.upsertBlocks([{
-        ...block,
-        explanation: explanation.trim() || null,
-      }]);
+      const updated = await services.repository.updateBlockExplanation(
+        block.phoneE164,
+        explanation.trim() || null,
+      );
       setBlocks((current) => current.map((entry) => (
         entry.phoneE164 === block.phoneE164 ? updated : entry
       )));

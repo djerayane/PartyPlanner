@@ -2,6 +2,7 @@ import { blockNoShows, type BlocklistRepository } from '@/domain/blocklist';
 import type {
   BlockedPhoneRecord,
   CloseEventWithBlocksInput,
+  CloseEventWithBlocksResult,
   EventRecord,
   RegistrationRecord,
 } from '@/domain/types';
@@ -37,17 +38,25 @@ class MemoryBlocklistRepository implements BlocklistRepository {
   blocks: BlockedPhoneRecord[] = [];
   closedEvent: EventRecord | null = null;
 
-  async listRegistrations(eventId: string): Promise<RegistrationRecord[]> {
-    return registrations.filter((registration) => registration.eventId === eventId);
-  }
-
-  async upsertBlocks(inputs: BlockedPhoneRecord[]): Promise<BlockedPhoneRecord[]> {
-    this.blocks = inputs;
-    return inputs;
-  }
-
-  async closeEventWithBlocks(input: CloseEventWithBlocksInput): Promise<EventRecord> {
-    this.blocks = input.blocks;
+  async closeEventWithBlocks(
+    input: CloseEventWithBlocksInput,
+  ): Promise<CloseEventWithBlocksResult> {
+    const selectedIds = [...new Set(input.selectedRegistrationIds)];
+    const selected = selectedIds.map((registrationId) => registrations.find(
+      (registration) => registration.eventId === input.eventId && registration.id === registrationId,
+    ));
+    if (
+      selectedIds.length !== input.expectedCount
+      || selected.some((registration) => !registration)
+    ) {
+      return { kind: 'stale-selection' };
+    }
+    this.blocks = selected.map((registration) => ({
+      phoneE164: registration!.phoneE164,
+      explanation: input.explanation,
+      sourceEventId: input.eventId,
+      blockedAt: input.updatedAt,
+    }));
     this.closedEvent = {
       id: input.eventId,
       name: 'Fête',
@@ -58,7 +67,7 @@ class MemoryBlocklistRepository implements BlocklistRepository {
       createdAt: '2026-08-17T10:00:00.000Z',
       updatedAt: input.updatedAt,
     };
-    return this.closedEvent;
+    return { kind: 'closed', event: this.closedEvent, blocks: this.blocks };
   }
 }
 
@@ -73,20 +82,21 @@ describe('blockNoShows', () => {
         'event-1',
         { repository, now: () => '2026-08-17T22:00:00.000Z' },
       ),
-    ).resolves.toEqual([
-      {
+    ).resolves.toEqual({
+      kind: 'closed',
+      event: expect.objectContaining({ id: 'event-1', status: 'closed' }),
+      blocks: [{
         phoneE164: '+33611111111',
         explanation: 'Absence non signalée',
         sourceEventId: 'event-1',
         blockedAt: '2026-08-17T22:00:00.000Z',
-      },
-      {
+      }, {
         phoneE164: '+33622222222',
         explanation: 'Absence non signalée',
         sourceEventId: 'event-1',
         blockedAt: '2026-08-17T22:00:00.000Z',
-      },
-    ]);
+      }],
+    });
     expect(repository.closedEvent).toMatchObject({
       id: 'event-1',
       status: 'closed',
@@ -94,7 +104,7 @@ describe('blockNoShows', () => {
     });
   });
 
-  test('ignores duplicate IDs and unknown registrations', async () => {
+  test('returns a stale selection for duplicate or unknown registration IDs', async () => {
     const repository = new MemoryBlocklistRepository();
 
     await expect(
@@ -104,13 +114,8 @@ describe('blockNoShows', () => {
         'event-1',
         { repository, now: () => '2026-08-17T22:00:00.000Z' },
       ),
-    ).resolves.toEqual([
-      {
-        phoneE164: '+33611111111',
-        explanation: null,
-        sourceEventId: 'event-1',
-        blockedAt: '2026-08-17T22:00:00.000Z',
-      },
-    ]);
+    ).resolves.toEqual({ kind: 'stale-selection' });
+    expect(repository.blocks).toEqual([]);
+    expect(repository.closedEvent).toBeNull();
   });
 });

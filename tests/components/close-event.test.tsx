@@ -11,6 +11,10 @@ import { completedSettings, makeEvent, makeRegistration, TestRepository } from '
 const mockReplace = jest.fn();
 
 jest.mock('expo-router', () => ({
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    const React = require('react');
+    React.useEffect(effect, [effect]);
+  },
   useLocalSearchParams: () => ({ eventId: 'event-1' }),
   useRouter: () => ({ replace: mockReplace }),
 }));
@@ -147,4 +151,120 @@ test('atomically updates existing blocks and closes only after destructive confi
 
   fireEvent.press(view.getByRole('button', { name: "Partager l'explication" }));
   await waitFor(() => expect(shareInvitationText).toHaveBeenCalledWith('Absence non signalée'));
+});
+
+test('shares the saved block explanation template only after its explicit action', async () => {
+  const registration = makeRegistration(1);
+  registration.displayName = 'Camille';
+  const repository = new TestRepository({
+    events: [makeEvent()],
+    registrations: [registration],
+    settings: {
+      ...completedSettings,
+      blockExplanationMessageTemplate: 'Explication française enregistrée',
+    },
+  });
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <CloseEventScreen />
+    </AppServicesProvider>,
+  );
+
+  await view.findByRole('checkbox', { name: 'Bloquer Camille' });
+  expect(field(view, 'Explication facultative').props.value)
+    .toBe('Explication française enregistrée');
+  fireEvent.press(view.getByRole('checkbox', { name: 'Bloquer Camille' }));
+  fireEvent.press(view.getByRole('button', {
+    name: "Bloquer 1 numéro et clôturer l'événement",
+  }));
+  await act(async () => {
+    pressAlertAction('Confirmer');
+    await Promise.resolve();
+  });
+
+  await view.findByText('Événement clôturé');
+  expect(shareInvitationText).not.toHaveBeenCalled();
+  fireEvent.press(view.getByRole('button', { name: "Partager l'explication" }));
+  await waitFor(() => expect(shareInvitationText)
+    .toHaveBeenCalledWith('Explication française enregistrée'));
+});
+
+test('aborts and refreshes the exact count when a selected guest checks in before confirmation', async () => {
+  const first = makeRegistration(1);
+  first.displayName = 'Camille';
+  const second = makeRegistration(2);
+  second.displayName = 'Benoît';
+  const repository = new TestRepository({
+    events: [makeEvent()],
+    registrations: [first, second],
+  });
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <CloseEventScreen />
+    </AppServicesProvider>,
+  );
+
+  await view.findByRole('checkbox', { name: 'Bloquer Camille' });
+  fireEvent.press(view.getByRole('checkbox', { name: 'Sélectionner tous les absents' }));
+  fireEvent.press(view.getByRole('button', {
+    name: "Bloquer 2 numéros et clôturer l'événement",
+  }));
+  repository.attendance.push({
+    registrationId: first.id,
+    checkedInAt: '2026-09-12T22:59:00.000Z',
+    method: 'entry_number',
+  });
+
+  await act(async () => {
+    pressAlertAction('Confirmer');
+    await Promise.resolve();
+  });
+
+  expect(await view.findByText(
+    'La sélection a changé. Vérifiez les absents avant de confirmer.',
+  )).toBeTruthy();
+  expect(repository.events[0].status).toBe('upcoming');
+  expect(repository.blocks).toHaveLength(0);
+  expect(view.queryByRole('checkbox', { name: 'Bloquer Camille' })).toBeNull();
+  expect(view.getByRole('button', {
+    name: "Bloquer 1 numéro et clôturer l'événement",
+  })).toBeTruthy();
+});
+
+test('aborts without partial writes when a selected registration is deleted before confirmation', async () => {
+  const first = makeRegistration(1);
+  first.displayName = 'Camille';
+  const second = makeRegistration(2);
+  second.displayName = 'Benoît';
+  const repository = new TestRepository({
+    events: [makeEvent()],
+    registrations: [first, second],
+  });
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <CloseEventScreen />
+    </AppServicesProvider>,
+  );
+
+  await view.findByRole('checkbox', { name: 'Bloquer Camille' });
+  fireEvent.press(view.getByRole('checkbox', { name: 'Sélectionner tous les absents' }));
+  fireEvent.press(view.getByRole('button', {
+    name: "Bloquer 2 numéros et clôturer l'événement",
+  }));
+  await repository.deleteRegistration(second.id);
+
+  await act(async () => {
+    pressAlertAction('Confirmer');
+    await Promise.resolve();
+  });
+
+  expect(await view.findByText(
+    'La sélection a changé. Vérifiez les absents avant de confirmer.',
+  )).toBeTruthy();
+  expect(repository.events[0].status).toBe('upcoming');
+  expect(repository.blocks).toHaveLength(0);
+  expect(view.queryByRole('checkbox', { name: 'Bloquer Benoît' })).toBeNull();
+  expect(view.getByRole('button', {
+    name: "Bloquer 1 numéro et clôturer l'événement",
+  })).toBeTruthy();
 });

@@ -132,6 +132,26 @@ test('keeps the saved registration when the initial invitation share is cancelle
   )).toBeTruthy();
 });
 
+test('uses the persisted invitation template for the actual automatic share', async () => {
+  mockParams = { registrationId: 'registration-14', autoShare: '1' };
+  const repository = new TestRepository({
+    events: [makeEvent()],
+    registrations: [makeRegistration(14, 2)],
+  });
+  await repository.updateSettings({
+    invitationMessageTemplate:
+      'Bienvenue à {eventName}. Code {entryNumber}. Groupe {partySize}.',
+  });
+
+  const view = renderDetails(repository);
+
+  await view.findByText('Fête du quartier');
+  await waitFor(() => expect(shareInvitation).toHaveBeenCalledWith({
+    imageUri: 'file:///cache/invitation.png',
+    message: 'Bienvenue à Fête du quartier. Code 14. Groupe 3.',
+  }));
+});
+
 test('consumes automatic sharing so remounting the route does not replay it', async () => {
   mockParams = { registrationId: 'registration-14', autoShare: '1' };
   const repository = new TestRepository({
@@ -185,7 +205,7 @@ test('waits to claim a changed registration until the active share finishes', as
   expect(mockParams).toEqual({ registrationId: 'registration-15' });
   expect(shareInvitation).toHaveBeenLastCalledWith({
     imageUri: 'file:///cache/invitation.png',
-    message: 'Invitation pour Fête du quartier. Entrée n° 15. 2 personnes.',
+    message: 'Invitation Fête du quartier 15 2',
   });
 });
 
@@ -205,7 +225,7 @@ test('reloads current event and party data before resending', async () => {
 
   await waitFor(() => expect(shareInvitation).toHaveBeenCalledWith({
     imageUri: 'file:///cache/invitation.png',
-    message: 'Invitation pour Soirée mise à jour. Entrée n° 14. 3 personnes.',
+    message: 'Invitation Soirée mise à jour 14 3',
   }));
   expect(await view.findByText('Soirée mise à jour')).toBeTruthy();
   expect(view.getByText('3 personnes')).toBeTruthy();
@@ -224,7 +244,7 @@ test('opens the one-line text fallback when invitation capture fails', async () 
   fireEvent.press(view.getByRole('button', { name: 'Renvoyer l’invitation' }));
 
   await waitFor(() => expect(shareInvitationText).toHaveBeenCalledWith(
-    'Invitation pour Fête du quartier. Entrée n° 14. 1 personne.',
+    'Invitation Fête du quartier 14 1',
   ));
   expect(await view.findByText('Partage ouvert.')).toBeTruthy();
   expect(view.queryByText(

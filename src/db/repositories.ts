@@ -3,6 +3,7 @@ import type {
   AttendanceRecord,
   BlockedPhoneRecord,
   CloseEventWithBlocksInput,
+  CloseEventWithBlocksResult,
   CreateEventInput,
   CreateRegistrationInput,
   EventRecord,
@@ -38,7 +39,11 @@ export interface PartyPlannerRepository {
   setAttendance(input: SetAttendanceInput): Promise<SetAttendanceResult>;
   clearAttendance(registrationId: string): Promise<void>;
   upsertBlocks(inputs: UpsertBlockInput[]): Promise<BlockedPhoneRecord[]>;
-  closeEventWithBlocks(input: CloseEventWithBlocksInput): Promise<EventRecord>;
+  updateBlockExplanation(
+    phoneE164: string,
+    explanation: string | null,
+  ): Promise<BlockedPhoneRecord>;
+  closeEventWithBlocks(input: CloseEventWithBlocksInput): Promise<CloseEventWithBlocksResult>;
   listBlocks(): Promise<BlockedPhoneRecord[]>;
   removeBlock(phoneE164: string): Promise<void>;
   getSettings(): Promise<AppSettings>;
@@ -459,7 +464,7 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
     },
 
     async closeEventWithBlocks(input) {
-      let closedEvent: EventRecord | null = null;
+      let result: CloseEventWithBlocksResult | null = null;
       try {
         await database.withExclusiveTransactionAsync(async (transaction) => {
           const current = await transaction.getFirstAsync<EventRow>(
@@ -468,7 +473,42 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
           );
           if (!current) throw notFound();
 
-          for (const block of input.blocks) {
+          const selectedIds = [...new Set(input.selectedRegistrationIds)];
+          if (selectedIds.length !== input.expectedCount) {
+            result = { kind: 'stale-selection' };
+            return;
+          }
+
+          const selectedRegistrations: RegistrationRecord[] = [];
+          for (const registrationId of selectedIds) {
+            const registration = await transaction.getFirstAsync<RegistrationRow>(
+              `SELECT ${REGISTRATION_COLUMNS}
+               FROM registrations
+               WHERE id = ? AND event_id = ?
+                 AND NOT EXISTS (
+                   SELECT 1 FROM attendance WHERE registration_id = registrations.id
+                 )`,
+              [registrationId, input.eventId],
+            );
+            if (!registration) {
+              result = { kind: 'stale-selection' };
+              return;
+            }
+            selectedRegistrations.push(mapRegistration(registration));
+          }
+
+          const blocks = selectedRegistrations.map((registration) => ({
+            phoneE164: registration.phoneE164,
+            explanation: input.explanation,
+            sourceEventId: input.eventId,
+            blockedAt: input.updatedAt,
+          }));
+          if (blocks.length !== input.expectedCount) {
+            result = { kind: 'stale-selection' };
+            return;
+          }
+
+          for (const block of blocks) {
             await transaction.runAsync(
               `INSERT INTO blocked_phones (
                 phone_e164, explanation, source_event_id, blocked_at
@@ -490,14 +530,14 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
             [input.eventId],
           );
           if (!row) throw notFound();
-          closedEvent = mapEvent(row);
+          result = { kind: 'closed', event: mapEvent(row), blocks };
         });
       } catch (error) {
         if (isRepositoryError(error)) throw error;
         throw constraint('Unable to close event');
       }
-      if (!closedEvent) throw notFound();
-      return closedEvent;
+      if (!result) throw notFound();
+      return result;
     },
 
     async listBlocks() {
@@ -505,6 +545,25 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
         `SELECT ${BLOCK_COLUMNS} FROM blocked_phones ORDER BY blocked_at DESC, phone_e164`,
       );
       return rows.map(mapBlockedPhone);
+    },
+
+    async updateBlockExplanation(phoneE164, explanation) {
+      try {
+        const update = await database.runAsync(
+          'UPDATE blocked_phones SET explanation = ? WHERE phone_e164 = ?',
+          [explanation, phoneE164],
+        );
+        if (update.changes === 0) throw notFound();
+        const row = await database.getFirstAsync<BlockedPhoneRow>(
+          `SELECT ${BLOCK_COLUMNS} FROM blocked_phones WHERE phone_e164 = ?`,
+          [phoneE164],
+        );
+        if (!row) throw notFound();
+        return mapBlockedPhone(row);
+      } catch (error) {
+        if (isRepositoryError(error)) throw error;
+        throw constraint('Unable to update block explanation');
+      }
     },
 
     async removeBlock(phoneE164) {

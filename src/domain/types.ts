@@ -65,9 +65,19 @@ export type UpsertBlockInput = BlockedPhoneRecord;
 
 export interface CloseEventWithBlocksInput {
   eventId: string;
-  blocks: UpsertBlockInput[];
+  selectedRegistrationIds: string[];
+  expectedCount: number;
+  explanation: string | null;
   updatedAt: string;
 }
+
+export type CloseEventWithBlocksResult =
+  | {
+    kind: 'closed';
+    event: EventRecord;
+    blocks: BlockedPhoneRecord[];
+  }
+  | { kind: 'stale-selection' };
 
 export type BackupStatus = 'disabled' | 'up_to_date' | 'pending' | 'failed';
 

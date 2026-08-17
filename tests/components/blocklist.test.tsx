@@ -1,4 +1,5 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act } from 'react';
 import { Alert, TextInput } from 'react-native';
 
 import BlockedPhonesScreen from '../../app/settings/blocked';
@@ -12,12 +13,23 @@ import { AppServicesProvider } from '@/state/appServices';
 
 import { completedSettings, TestRepository } from './test-repository';
 
+let focusCallback: (() => void | (() => void)) | null = null;
+
+jest.mock('expo-router', () => ({
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    const React = require('react');
+    focusCallback = effect;
+    React.useEffect(effect, [effect]);
+  },
+}));
+
 jest.mock('@/contacts/contactDirectory', () => ({
   ...jest.requireActual('@/contacts/contactDirectory'),
   createExpoContactDirectory: jest.fn(),
 }));
 
 beforeEach(() => {
+  focusCallback = null;
   jest.spyOn(Alert, 'alert').mockReset();
 });
 
@@ -66,6 +78,11 @@ test('shows the current contact while edits preserve phone identity and block me
   expect(view.getByText('06 12 34 56 78')).toBeTruthy();
   expect(view.getByText('Absence non signalée')).toBeTruthy();
   fireEvent.press(view.getByRole('button', { name: "Modifier l'explication de Camille renommée" }));
+  repository.blocks[0] = {
+    ...repository.blocks[0],
+    sourceEventId: 'newer-event',
+    blockedAt: '2026-10-01T10:00:00.000Z',
+  };
   fireEvent.changeText(
     field(view, 'Explication pour 06 12 34 56 78'),
     'Nouvelle explication',
@@ -75,8 +92,8 @@ test('shows the current contact while edits preserve phone identity and block me
   await waitFor(() => expect(repository.blocks[0]).toEqual({
     phoneE164: '+33612345678',
     explanation: 'Nouvelle explication',
-    sourceEventId: 'event-1',
-    blockedAt: '2026-09-12T23:00:00.000Z',
+    sourceEventId: 'newer-event',
+    blockedAt: '2026-10-01T10:00:00.000Z',
   }));
 });
 
@@ -106,6 +123,38 @@ test('requires confirmation before removing a phone block', async () => {
 
   pressAlertAction('Débloquer');
   await waitFor(() => expect(repository.blocks).toHaveLength(0));
+});
+
+test('refreshes a renamed contact whenever the blocklist regains focus', async () => {
+  const repository = new TestRepository({
+    settings: { ...completedSettings, contactLookupEnabled: true },
+  });
+  repository.blocks.push({
+    phoneE164: '+33612345678',
+    explanation: null,
+    sourceEventId: null,
+    blockedAt: '2026-09-12T23:00:00.000Z',
+  });
+  let contactName = 'Ancien nom';
+  const directory = makeDirectory(null);
+  directory.resolveByPhone = jest.fn(async () => contactName);
+  jest.mocked(createExpoContactDirectory).mockReturnValue(directory);
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <BlockedPhonesScreen />
+    </AppServicesProvider>,
+  );
+
+  expect(await view.findByText('Ancien nom')).toBeTruthy();
+  contactName = 'Nouveau nom';
+  await act(async () => {
+    focusCallback?.();
+    await Promise.resolve();
+  });
+
+  expect(await view.findByText('Nouveau nom')).toBeTruthy();
+  expect(view.queryByText('Ancien nom')).toBeNull();
+  expect(directory.refresh).toHaveBeenCalledTimes(2);
 });
 
 test('validates invitation tokens and saves both French message templates', async () => {

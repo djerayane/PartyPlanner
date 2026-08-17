@@ -133,8 +133,29 @@ export class TestRepository implements PartyPlannerRepository {
   async closeEventWithBlocks(input: import('@/domain/types').CloseEventWithBlocksInput) {
     const eventIndex = this.events.findIndex((event) => event.id === input.eventId);
     if (eventIndex < 0) throw notFound;
+    const selectedIds = [...new Set(input.selectedRegistrationIds)];
+    const selectedRegistrations = selectedIds.map((registrationId) => (
+      this.registrations.find((registration) => (
+        registration.id === registrationId
+        && registration.eventId === input.eventId
+        && !this.attendance.some((attendance) => attendance.registrationId === registrationId)
+      ))
+    ));
+    if (
+      selectedIds.length !== input.expectedCount
+      || selectedRegistrations.length !== input.expectedCount
+      || selectedRegistrations.some((registration) => !registration)
+    ) {
+      return { kind: 'stale-selection' as const };
+    }
+    const incomingBlocks = selectedRegistrations.map((registration) => ({
+      phoneE164: registration!.phoneE164,
+      explanation: input.explanation,
+      sourceEventId: input.eventId,
+      blockedAt: input.updatedAt,
+    }));
     const nextBlocks = this.blocks.map((block) => ({ ...block }));
-    for (const block of input.blocks) {
+    for (const block of incomingBlocks) {
       const index = nextBlocks.findIndex((entry) => entry.phoneE164 === block.phoneE164);
       if (index >= 0) nextBlocks[index] = block;
       else nextBlocks.push(block);
@@ -146,11 +167,22 @@ export class TestRepository implements PartyPlannerRepository {
     };
     this.blocks.splice(0, this.blocks.length, ...nextBlocks);
     this.events[eventIndex] = event;
-    return event;
+    return { kind: 'closed' as const, event, blocks: incomingBlocks };
   }
 
   async listBlocks(): Promise<BlockedPhoneRecord[]> {
     return [...this.blocks];
+  }
+
+  async updateBlockExplanation(
+    phoneE164: string,
+    explanation: string | null,
+  ): Promise<BlockedPhoneRecord> {
+    const index = this.blocks.findIndex((block) => block.phoneE164 === phoneE164);
+    if (index < 0) throw notFound;
+    const updated = { ...this.blocks[index], explanation };
+    this.blocks[index] = updated;
+    return updated;
   }
 
   async removeBlock(phoneE164: string): Promise<void> {

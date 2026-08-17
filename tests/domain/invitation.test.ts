@@ -38,6 +38,17 @@ describe('invitation content', () => {
     );
   });
 
+  test('interpolates a saved template once without treating replacement text as tokens', () => {
+    const event = makeEvent({ name: 'Fête $& {entryNumber}' });
+    const registration = makeRegistration(14, 2);
+
+    expect(buildInvitationMessage(
+      event,
+      registration,
+      'Bienvenue à {eventName}. Code {entryNumber}. Groupe {partySize}.',
+    )).toBe('Bienvenue à Fête $& {entryNumber}. Code 14. Groupe 3.');
+  });
+
   test('puts only the versioned random token in the QR payload', () => {
     const registration = makeRegistration(14, 2);
     registration.id = 'registration-internal-uuid';
