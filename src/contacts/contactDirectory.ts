@@ -32,14 +32,17 @@ export function resolveGuestLabel(
     'displayName' | 'sharedContactName' | 'phoneE164'
   >,
   contactName: string | null,
+  defaultCountry: CountryCode = 'FR',
 ): { primary: string; secondary?: string } {
   const primary = trimmed(registration.displayName)
     ?? trimmed(contactName)
     ?? trimmed(registration.sharedContactName);
+  const phone = normalizePhone(registration.phoneE164, defaultCountry);
+  const readablePhone = phone.kind === 'valid' ? phone.display : registration.phoneE164;
 
   return primary
-    ? { primary, secondary: registration.phoneE164 }
-    : { primary: registration.phoneE164 };
+    ? { primary, secondary: readablePhone }
+    : { primary: readablePhone };
 }
 
 export function createContactDirectory(

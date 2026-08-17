@@ -16,8 +16,8 @@ import { useAppTheme } from '@/theme/tokens';
 
 type FieldErrors = Partial<Record<'phone' | 'additionalGuests', string>>;
 type Warning =
-  | { kind: 'blocked'; explanation: string | null }
-  | { kind: 'capacity'; capacity: number; proposedPeople: number };
+  | { kind: 'blocked'; explanation: string | null; overrides: Overrides }
+  | { kind: 'capacity'; capacity: number; proposedPeople: number; overrides: Overrides };
 
 interface Overrides {
   blockOverride: boolean;
@@ -34,6 +34,7 @@ export default function RegisterGuestScreen() {
   const services = useAppServices();
   const theme = useAppTheme();
   const mountedRef = useRef(true);
+  const contactRequestRef = useRef(0);
   const [phone, setPhone] = useState(params.sharedPhone ?? '');
   const [displayName, setDisplayName] = useState('');
   const [additionalGuests, setAdditionalGuests] = useState('0');
@@ -54,22 +55,29 @@ export default function RegisterGuestScreen() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      contactRequestRef.current += 1;
     };
   }, []);
 
   const resolveContact = useCallback(async () => {
+    const request = ++contactRequestRef.current;
+    const isCurrent = () => mountedRef.current && request === contactRequestRef.current;
     if (!contactLookupEnabled) {
-      setContactName(null);
-      setContactsDenied(false);
+      if (isCurrent()) {
+        setContactName(null);
+        setContactsDenied(false);
+      }
       return;
     }
 
     let permission = await directory.getPermission();
+    if (!isCurrent()) return;
     if (permission === 'undetermined') {
       permission = await directory.requestAccess();
+      if (!isCurrent()) return;
     }
     if (permission !== 'granted') {
-      if (mountedRef.current) {
+      if (isCurrent()) {
         setContactName(null);
         setContactsDenied(true);
       }
@@ -77,7 +85,7 @@ export default function RegisterGuestScreen() {
     }
 
     const resolvedName = await directory.resolveByPhone(phone);
-    if (mountedRef.current) {
+    if (isCurrent()) {
       setContactName(resolvedName);
       setContactsDenied(false);
     }
@@ -86,6 +94,9 @@ export default function RegisterGuestScreen() {
   useFocusEffect(useCallback(() => {
     directory.refresh();
     void resolveContact();
+    return () => {
+      contactRequestRef.current += 1;
+    };
   }, [directory, resolveContact]));
 
   const attemptRegistration = async ({
@@ -151,7 +162,11 @@ export default function RegisterGuestScreen() {
       }
       if (decision.kind === 'block-warning') {
         if (mountedRef.current) {
-          setWarning({ kind: 'blocked', explanation: decision.explanation });
+          setWarning({
+            kind: 'blocked',
+            explanation: decision.explanation,
+            overrides: { blockOverride, capacityOverride },
+          });
           setSubmitting(false);
         }
         return;
@@ -162,6 +177,7 @@ export default function RegisterGuestScreen() {
             kind: 'capacity',
             capacity: decision.capacity,
             proposedPeople: decision.proposedPeople,
+            overrides: { blockOverride, capacityOverride },
           });
           setSubmitting(false);
         }
@@ -214,8 +230,8 @@ export default function RegisterGuestScreen() {
           explanation={warning.explanation}
           onBack={() => setWarning(null)}
           onConfirm={() => void attemptRegistration({
+            ...warning.overrides,
             blockOverride: true,
-            capacityOverride: false,
           })}
         />
       </Screen>
@@ -229,7 +245,7 @@ export default function RegisterGuestScreen() {
           capacity={warning.capacity}
           onBack={() => setWarning(null)}
           onConfirm={() => void attemptRegistration({
-            blockOverride: true,
+            ...warning.overrides,
             capacityOverride: true,
           })}
           proposedPeople={warning.proposedPeople}

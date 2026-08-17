@@ -23,22 +23,22 @@ describe('resolveGuestLabel', () => {
     [
       { displayName: 'Nom PartyPlanner', sharedContactName: 'Nom partagé' },
       'Nom Android',
-      { primary: 'Nom PartyPlanner', secondary: '+33612345678' },
+      { primary: 'Nom PartyPlanner', secondary: '06 12 34 56 78' },
     ],
     [
       { displayName: null, sharedContactName: 'Nom partagé' },
       'Nom Android',
-      { primary: 'Nom Android', secondary: '+33612345678' },
+      { primary: 'Nom Android', secondary: '06 12 34 56 78' },
     ],
     [
       { displayName: null, sharedContactName: 'Nom partagé' },
       null,
-      { primary: 'Nom partagé', secondary: '+33612345678' },
+      { primary: 'Nom partagé', secondary: '06 12 34 56 78' },
     ],
     [
       { displayName: null, sharedContactName: null },
       null,
-      { primary: '+33612345678' },
+      { primary: '06 12 34 56 78' },
     ],
   ])('uses the required explicit, live, shared, then phone priority', (names, contactName, expected) => {
     expect(resolveGuestLabel({ ...registration, ...names }, contactName)).toEqual(expected);
@@ -51,7 +51,7 @@ describe('resolveGuestLabel', () => {
       sharedContactName: ' Nom partagé ',
     }, '  ')).toEqual({
       primary: 'Nom partagé',
-      secondary: '+33612345678',
+      secondary: '06 12 34 56 78',
     });
   });
 });
