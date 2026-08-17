@@ -1,4 +1,5 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act } from 'react';
 
 import RegistrationDetailsScreen from '../../app/registrations/[registrationId]';
 import { renderInvitationImage } from '@/sharing/invitation';
@@ -61,6 +62,14 @@ function detailsElement(repository: TestRepository) {
   );
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((promiseResolve) => {
+    resolve = promiseResolve;
+  });
+  return { promise, resolve };
+}
+
 test('keeps the saved registration when the initial invitation share is cancelled', async () => {
   mockParams = { registrationId: 'registration-14', autoShare: '1' };
   jest.mocked(shareInvitation).mockResolvedValue('cancelled');
@@ -98,8 +107,12 @@ test('consumes automatic sharing so remounting the route does not replay it', as
   await waitFor(() => expect(shareInvitation).toHaveBeenCalledTimes(1));
 });
 
-test('claims automatic sharing separately when the mounted route changes registration', async () => {
+test('waits to claim a changed registration until the active share finishes', async () => {
   mockParams = { registrationId: 'registration-14', autoShare: '1' };
+  const firstShare = deferred<'shared' | 'cancelled'>();
+  jest.mocked(shareInvitation)
+    .mockImplementationOnce(() => firstShare.promise)
+    .mockResolvedValueOnce('shared');
   const repository = new TestRepository({
     events: [makeEvent()],
     registrations: [makeRegistration(14), makeRegistration(15, 1)],
@@ -108,12 +121,25 @@ test('claims automatic sharing separately when the mounted route changes registr
 
   await view.findByText('Entrée n° 14');
   await waitFor(() => expect(shareInvitation).toHaveBeenCalledTimes(1));
+  expect(mockSetParams).toHaveBeenCalledTimes(1);
 
   mockParams = { registrationId: 'registration-15', autoShare: '1' };
-  view.rerender(detailsElement(repository));
+  await act(async () => {
+    view.rerender(detailsElement(repository));
+    await Promise.resolve();
+  });
 
-  await view.findByText('Entrée n° 15');
+  expect(shareInvitation).toHaveBeenCalledTimes(1);
+  expect(mockSetParams).toHaveBeenCalledTimes(1);
+  expect(mockParams).toEqual({ registrationId: 'registration-15', autoShare: '1' });
+
+  await act(async () => {
+    firstShare.resolve('shared');
+  });
+
   await waitFor(() => expect(shareInvitation).toHaveBeenCalledTimes(2));
+  expect(mockSetParams).toHaveBeenCalledTimes(2);
+  expect(mockParams).toEqual({ registrationId: 'registration-15' });
   expect(shareInvitation).toHaveBeenLastCalledWith({
     imageUri: 'file:///cache/invitation.png',
     message: 'Invitation pour Fête du quartier. Entrée n° 15. 2 personnes.',

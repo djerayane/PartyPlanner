@@ -117,6 +117,7 @@ export default function RegistrationDetailsScreen() {
   useEffect(() => {
     if (
       !data
+      || sharing
       || params.autoShare !== '1'
       || autoShareClaimedRegistrationIdRef.current === params.registrationId
     ) {
@@ -125,7 +126,7 @@ export default function RegistrationDetailsScreen() {
     autoShareClaimedRegistrationIdRef.current = params.registrationId;
     router.setParams({ autoShare: undefined });
     void queueShare();
-  }, [data, params.autoShare, params.registrationId, queueShare, router]);
+  }, [data, params.autoShare, params.registrationId, queueShare, router, sharing]);
 
   useEffect(() => {
     if (!shareData) return;
