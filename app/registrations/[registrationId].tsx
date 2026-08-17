@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -11,7 +11,7 @@ import {
   buildInvitationMessage,
   renderInvitationImage,
 } from '@/sharing/invitation';
-import { shareInvitation } from '@/sharing/outgoingShare';
+import { shareInvitation, shareInvitationText } from '@/sharing/outgoingShare';
 import { useAppServices } from '@/state/appServices';
 import { useAppTheme } from '@/theme/tokens';
 
@@ -45,10 +45,11 @@ export default function RegistrationDetailsScreen() {
     registrationId: string;
     autoShare?: string;
   }>();
+  const router = useRouter();
   const services = useAppServices();
   const theme = useAppTheme();
   const cardRef = useRef<View>(null);
-  const autoShareAttemptedRef = useRef(false);
+  const autoShareClaimedRegistrationIdRef = useRef<string | null>(null);
   const [data, setData] = useState<InvitationData | null>(null);
   const [shareData, setShareData] = useState<InvitationData | null>(null);
   const [loadingError, setLoadingError] = useState(false);
@@ -117,24 +118,30 @@ export default function RegistrationDetailsScreen() {
     if (
       !data
       || params.autoShare !== '1'
-      || autoShareAttemptedRef.current
+      || autoShareClaimedRegistrationIdRef.current === params.registrationId
     ) {
       return;
     }
-    autoShareAttemptedRef.current = true;
+    autoShareClaimedRegistrationIdRef.current = params.registrationId;
+    router.setParams({ autoShare: undefined });
     void queueShare();
-  }, [data, params.autoShare, queueShare]);
+  }, [data, params.autoShare, params.registrationId, queueShare, router]);
 
   useEffect(() => {
     if (!shareData) return;
     let active = true;
     const openShare = async () => {
       try {
-        const imageUri = await renderInvitationImage(cardRef);
-        const result = await shareInvitation({
-          imageUri,
-          message: buildInvitationMessage(shareData.event, shareData.registration),
-        });
+        const message = buildInvitationMessage(shareData.event, shareData.registration);
+        let imageUri: string | null = null;
+        try {
+          imageUri = await renderInvitationImage(cardRef);
+        } catch {
+          imageUri = null;
+        }
+        const result = imageUri
+          ? await shareInvitation({ imageUri, message })
+          : await shareInvitationText(message);
         if (active) setShareStatus(result);
       } catch {
         if (active) setShareError(true);

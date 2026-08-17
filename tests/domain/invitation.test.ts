@@ -8,10 +8,19 @@ import { shareInvitation } from '@/sharing/outgoingShare';
 
 import { makeEvent, makeRegistration } from '../components/test-repository';
 
+const mockNativeShareInvitation = jest.fn();
+
 jest.mock('../../modules/partyplanner-share-intent', () => ({
   __esModule: true,
-  default: null,
+  default: {
+    shareInvitation: (...args: unknown[]) => mockNativeShareInvitation(...args),
+  },
 }));
+
+beforeEach(() => {
+  mockNativeShareInvitation.mockReset();
+  jest.restoreAllMocks();
+});
 
 describe('invitation content', () => {
   test('builds a one-line French invitation for the whole party', () => {
@@ -44,7 +53,8 @@ describe('invitation content', () => {
 });
 
 describe('outgoing invitation fallback', () => {
-  test('shares the one-line message when image sharing is unavailable', async () => {
+  test('shares the one-line message when native image sharing fails', async () => {
+    mockNativeShareInvitation.mockRejectedValue(new Error('image share failed'));
     const share = jest.spyOn(Share, 'share').mockResolvedValue({
       action: Share.sharedAction,
     });
@@ -52,7 +62,32 @@ describe('outgoing invitation fallback', () => {
 
     await expect(shareInvitation({ imageUri: 'file:///cache/invitation.png', message }))
       .resolves.toBe('shared');
+    expect(mockNativeShareInvitation).toHaveBeenCalledWith(
+      'file:///cache/invitation.png',
+      message,
+    );
     expect(share).toHaveBeenCalledWith({ message });
     expect(message).not.toContain('\n');
+  });
+
+  test('reports failure only when the one-line text fallback also fails', async () => {
+    mockNativeShareInvitation.mockRejectedValue(new Error('image share failed'));
+    jest.spyOn(Share, 'share').mockRejectedValue(new Error('text share failed'));
+
+    await expect(shareInvitation({
+      imageUri: 'file:///cache/invitation.png',
+      message: 'Invitation une ligne.',
+    })).rejects.toThrow('text share failed');
+  });
+
+  test('does not replace an explicit image-share cancellation with a text chooser', async () => {
+    mockNativeShareInvitation.mockResolvedValue('cancelled');
+    const share = jest.spyOn(Share, 'share');
+
+    await expect(shareInvitation({
+      imageUri: 'file:///cache/invitation.png',
+      message: 'Invitation une ligne.',
+    })).resolves.toBe('cancelled');
+    expect(share).not.toHaveBeenCalled();
   });
 });

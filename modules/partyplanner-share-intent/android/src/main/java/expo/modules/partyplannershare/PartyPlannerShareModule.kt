@@ -6,7 +6,6 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -101,17 +100,6 @@ class PartyPlannerShareModule : Module() {
       clipData = ClipData.newRawUri("invitation", contentUri)
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.packageManager.queryIntentActivities(
-      sendIntent,
-      PackageManager.MATCH_DEFAULT_ONLY
-    ).forEach { resolved ->
-      context.grantUriPermission(
-        resolved.activityInfo.packageName,
-        contentUri,
-        Intent.FLAG_GRANT_READ_URI_PERMISSION
-      )
-    }
-
     val targetAction = "${context.packageName}.PARTYPLANNER_SHARE_TARGET"
     outgoingTargetChosen = false
     outgoingTargetReceiver = object : BroadcastReceiver() {

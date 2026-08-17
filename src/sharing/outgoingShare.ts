@@ -9,14 +9,24 @@ export interface InvitationShareInput {
   message: string;
 }
 
+export async function shareInvitationText(
+  message: string,
+): Promise<InvitationShareResult> {
+  const result = await Share.share({ message });
+  return result.action === Share.dismissedAction ? 'cancelled' : 'shared';
+}
+
 export async function shareInvitation({
   imageUri,
   message,
 }: InvitationShareInput): Promise<InvitationShareResult> {
   if (PartyPlannerShareIntentModule?.shareInvitation) {
-    return PartyPlannerShareIntentModule.shareInvitation(imageUri, message);
+    try {
+      return await PartyPlannerShareIntentModule.shareInvitation(imageUri, message);
+    } catch {
+      return shareInvitationText(message);
+    }
   }
 
-  const result = await Share.share({ message });
-  return result.action === Share.dismissedAction ? 'cancelled' : 'shared';
+  return shareInvitationText(message);
 }

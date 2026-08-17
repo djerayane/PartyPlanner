@@ -35,5 +35,8 @@ describe('native share lifecycle contract', () => {
     expect(moduleSource).toContain('Intent.EXTRA_TEXT');
     expect(moduleSource).toContain('FileProvider.getUriForFile');
     expect(moduleSource).toContain('Intent.createChooser');
+    expect(moduleSource).toContain('Intent.FLAG_GRANT_READ_URI_PERMISSION');
+    expect(moduleSource).toContain('ClipData.newRawUri');
+    expect(moduleSource).not.toContain('grantUriPermission');
   });
 });
