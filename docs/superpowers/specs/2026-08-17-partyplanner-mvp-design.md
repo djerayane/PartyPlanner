@@ -67,6 +67,8 @@ Guest presentation resolves a primary label in this order:
 
 The phone number remains visible as secondary text when a name is shown. Contact lookup is a presentation enhancement and never changes registration identity, which remains based on the normalized phone number.
 
+PartyPlanner resolves Android contact names again whenever a guest list or registration detail view becomes active, and when Android reports that contacts have changed if the platform API exposes that signal reliably. A short-lived in-memory cache may reduce repeated queries within one active view, but it must be invalidated when the view refreshes. As a result, renaming a person in Android Contacts updates PartyPlanner without editing the registration. Explicit PartyPlanner display names remain deliberate overrides until the organizer clears them.
+
 ### Attendance
 
 - Registration UUID
@@ -98,7 +100,7 @@ The default country is used to interpret local phone formats. The app stores and
 ## Primary registration flow
 
 1. In WhatsApp, the organizer shares a message or contact through Android's Share menu and selects PartyPlanner.
-2. PartyPlanner extracts plausible phone numbers from the shared content.
+2. PartyPlanner extracts plausible phone numbers from the shared content. A shared contact card can provide its name and phone number. An ordinary shared WhatsApp message does not reliably include the sender's identity, so PartyPlanner can match an Android contact only when the shared text itself contains that person's phone number.
 3. If one number is found, the registration form opens with it prefilled. If several are found, the organizer chooses one. If none is found, the phone field is focused and ready for paste or typing. A name included in a shared contact is captured with the selected number.
 4. If optional contact access is enabled, PartyPlanner looks up the normalized number and proposes the matching Android contact name. The organizer selects an event, verifies or overrides the optional name, and chooses the number of additional guests.
 5. The app validates the number, checks for an existing registration, checks the internal blocklist, and calculates the resulting event attendance total.
@@ -195,6 +197,8 @@ Automatic backup is opt-in and requires an explicit folder choice. PartyPlanner 
 
 Android contact access is optional and requested only when the organizer enables automatic name lookup. PartyPlanner queries contacts locally by normalized phone number and does not copy the address book into its database or backup. Disabling or revoking access removes live contact-name enhancement without deleting registrations. Names explicitly saved in PartyPlanner and names captured from shared contacts remain part of their registrations and backups.
 
+The permission explanation states that dynamic names depend on finding a phone number in the shared content. PartyPlanner does not claim that WhatsApp exposes the sender of an ordinary shared message.
+
 Destructive actions require confirmation. Capacity overrides, blocklist overrides, and blocked check-in overrides are explicit and auditable in the immediate UI. The app never claims to send or block something in WhatsApp automatically.
 
 ## Testing strategy
@@ -203,6 +207,7 @@ Unit tests cover:
 
 - Phone normalization and equivalent-number comparison
 - Guest display-name priority with and without contact permission
+- Contact-name refresh after a contact is renamed and explicit-name override behavior
 - Per-event sequential numbering and concurrency safety
 - Duplicate registration detection
 - Additional-guest totals
