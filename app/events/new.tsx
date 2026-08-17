@@ -1,0 +1,118 @@
+import type { Href } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { StyleSheet, Text } from 'react-native';
+
+import { AppButton } from '@/components/AppButton';
+import { AppTextField } from '@/components/AppTextField';
+import { Screen } from '@/components/Screen';
+import { fr } from '@/copy/fr';
+import { refreshAppData, useAppServices } from '@/state/appServices';
+import { useAppTheme } from '@/theme/tokens';
+
+type FieldErrors = Partial<Record<'name' | 'startsAt' | 'capacity', string>>;
+
+export default function EventCreateScreen() {
+  const router = useRouter();
+  const services = useAppServices();
+  const theme = useAppTheme();
+  const mountedRef = useRef(true);
+  const [name, setName] = useState('');
+  const [startsAt, setStartsAt] = useState('');
+  const [location, setLocation] = useState('');
+  const [capacity, setCapacity] = useState('');
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [submitError, setSubmitError] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const submit = async () => {
+    const nextErrors: FieldErrors = {};
+    const trimmedName = name.trim();
+    const trimmedDate = startsAt.trim();
+    const trimmedCapacity = capacity.trim();
+    if (!trimmedName) nextErrors.name = fr.eventForm.nameRequired;
+    if (!trimmedDate) nextErrors.startsAt = fr.eventForm.dateRequired;
+    else if (Number.isNaN(new Date(trimmedDate).getTime())) {
+      nextErrors.startsAt = fr.eventForm.dateInvalid;
+    }
+    if (trimmedCapacity && !/^[1-9]\d*$/.test(trimmedCapacity)) {
+      nextErrors.capacity = fr.eventForm.capacityInvalid;
+    }
+    setErrors(nextErrors);
+    setSubmitError(false);
+    if (Object.keys(nextErrors).length > 0 || !services.repository) return;
+
+    setSubmitting(true);
+    const timestamp = services.now();
+    try {
+      const event = await services.repository.createEvent({
+        id: services.createId(),
+        name: trimmedName,
+        startsAt: new Date(trimmedDate).toISOString(),
+        location: location.trim() || null,
+        capacity: trimmedCapacity ? Number(trimmedCapacity) : null,
+        status: 'upcoming',
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
+      refreshAppData();
+      if (mountedRef.current) router.replace(`/events/${event.id}` as Href);
+    } catch {
+      if (mountedRef.current) {
+        setSubmitting(false);
+        setSubmitError(true);
+      }
+    }
+  };
+
+  if (services.status === 'loading') {
+    return <Screen><Text style={{ color: theme.text }}>{fr.common.loading}</Text></Screen>;
+  }
+
+  return (
+    <Screen scroll style={styles.form}>
+      <AppTextField
+        autoCapitalize="sentences"
+        label={fr.eventForm.name}
+        onChangeText={setName}
+        value={name}
+      />
+      {errors.name ? <Text selectable style={{ color: theme.danger }}>{errors.name}</Text> : null}
+      <AppTextField
+        autoCapitalize="none"
+        label={fr.eventForm.dateTime}
+        onChangeText={setStartsAt}
+        placeholder={fr.eventForm.dateTimePlaceholder}
+        value={startsAt}
+      />
+      {errors.startsAt ? <Text selectable style={{ color: theme.danger }}>{errors.startsAt}</Text> : null}
+      <AppTextField
+        label={fr.eventForm.location}
+        onChangeText={setLocation}
+        value={location}
+      />
+      <AppTextField
+        keyboardType="number-pad"
+        label={fr.eventForm.capacity}
+        onChangeText={setCapacity}
+        value={capacity}
+      />
+      {errors.capacity ? <Text selectable style={{ color: theme.danger }}>{errors.capacity}</Text> : null}
+      {submitError ? <Text selectable style={{ color: theme.danger }}>{fr.eventForm.createError}</Text> : null}
+      <AppButton
+        disabled={submitting || services.status !== 'ready'}
+        label={fr.eventForm.create}
+        onPress={() => void submit()}
+      />
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({ form: { gap: 16 } });

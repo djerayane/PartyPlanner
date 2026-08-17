@@ -1,0 +1,87 @@
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { TextInput } from 'react-native';
+
+import EventCreateScreen from '../../app/events/new';
+import { AppServicesProvider } from '@/state/appServices';
+
+import { TestRepository } from './test-repository';
+
+const mockReplace = jest.fn();
+
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ replace: mockReplace }),
+}));
+
+beforeEach(() => mockReplace.mockClear());
+
+function renderForm(repository = new TestRepository()) {
+  return render(
+    <AppServicesProvider
+      createId={() => 'event-42'}
+      initialize={async () => repository}
+      now={() => '2026-08-17T12:00:00.000Z'}>
+      <EventCreateScreen />
+    </AppServicesProvider>,
+  );
+}
+
+function field(view: ReturnType<typeof render>, label: string) {
+  const input = view.UNSAFE_getAllByType(TextInput).find(
+    (candidate) => candidate.props.accessibilityLabel === label,
+  );
+  if (!input) throw new Error(`Missing labeled field: ${label}`);
+  return input;
+}
+
+it('labels every event field and accepts a blank capacity', async () => {
+  const repository = new TestRepository();
+  const view = renderForm(repository);
+
+  await view.findByText("Nom de l'événement");
+  fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
+  fireEvent.changeText(field(view, 'Date et heure'), '2026-09-12T18:30:00.000Z');
+  fireEvent.changeText(field(view, 'Lieu facultatif'), 'Place du village');
+  expect(field(view, 'Capacité maximale facultative').props.accessibilityLabel).toBe(
+    'Capacité maximale facultative',
+  );
+  fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
+
+  await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/events/event-42'));
+  expect(repository.events[0]).toMatchObject({
+    name: 'Bal populaire',
+    location: 'Place du village',
+    capacity: null,
+  });
+});
+
+it.each(['0', '-2', '2,5'])('rejects nonpositive or noninteger capacity %s inline', async (capacity) => {
+  const view = renderForm();
+
+  await view.findByText("Nom de l'événement");
+  fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
+  fireEvent.changeText(field(view, 'Date et heure'), '2026-09-12T18:30:00.000Z');
+  fireEvent.changeText(field(view, 'Capacité maximale facultative'), capacity);
+  fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
+
+  expect(view.getByText('Saisissez un nombre entier supérieur à zéro.')).toBeTruthy();
+  expect(field(view, 'Capacité maximale facultative').props.value).toBe(capacity);
+  expect(mockReplace).not.toHaveBeenCalled();
+});
+
+it('keeps all input values when persistence fails', async () => {
+  const repository = new TestRepository();
+  repository.createEventError = new Error('database unavailable');
+  const view = renderForm(repository);
+
+  await view.findByText("Nom de l'événement");
+  fireEvent.changeText(field(view, "Nom de l'événement"), 'Soirée des voisins');
+  fireEvent.changeText(field(view, 'Date et heure'), '2026-10-01T19:00:00.000Z');
+  fireEvent.changeText(field(view, 'Lieu facultatif'), 'Cour intérieure');
+  fireEvent.changeText(field(view, 'Capacité maximale facultative'), '24');
+  fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
+
+  expect(await view.findByText("Impossible de créer l'événement. Réessayez." )).toBeTruthy();
+  expect(field(view, "Nom de l'événement").props.value).toBe('Soirée des voisins');
+  expect(field(view, 'Capacité maximale facultative').props.value).toBe('24');
+  expect(mockReplace).not.toHaveBeenCalled();
+});

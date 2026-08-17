@@ -1,5 +1,6 @@
 import type { PropsWithChildren } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, ViewStyle } from 'react-native';
+import { ScrollView, StyleSheet, ViewStyle } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/theme/tokens';
 
@@ -9,7 +10,7 @@ export function Screen({ children, scroll = false, style }: ScreenProps) {
   const theme = useAppTheme();
   const contentStyle = [styles.content, style];
   if (scroll) {
-    return <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}><ScrollView contentContainerStyle={contentStyle}>{children}</ScrollView></SafeAreaView>;
+    return <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}><ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={contentStyle}>{children}</ScrollView></SafeAreaView>;
   }
   return <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }, contentStyle]}>{children}</SafeAreaView>;
 }
