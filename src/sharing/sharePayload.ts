@@ -3,6 +3,7 @@ import { findPhoneNumbersInText } from 'libphonenumber-js';
 import { normalizePhone, type CountryCode } from '@/domain/phone';
 
 export interface RawIncomingSharePayload {
+  token?: string;
   text?: string;
   mimeType?: string;
 }
@@ -18,7 +19,9 @@ export function parseSharePayload(
 ): IncomingSharePayload {
   const text = typeof payload.text === 'string' ? payload.text : undefined;
   const mimeType = typeof payload.mimeType === 'string' ? payload.mimeType : undefined;
+  const token = typeof payload.token === 'string' ? payload.token : undefined;
   const basePayload: RawIncomingSharePayload = {
+    ...(token === undefined ? {} : { token }),
     ...(text === undefined ? {} : { text }),
     ...(mimeType === undefined ? {} : { mimeType }),
   };

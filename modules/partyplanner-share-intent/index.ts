@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 
 export interface NativeSharePayload {
+  token: string;
   text?: string;
   mimeType?: string;
 }
@@ -11,7 +12,7 @@ export interface NativeSubscription {
 
 interface PartyPlannerShareIntentNativeModule {
   getInitialShare(): Promise<NativeSharePayload | null>;
-  clearInitialShare(): Promise<void>;
+  clearInitialShare(token: string): Promise<boolean>;
   addListener(
     eventName: 'onShareReceived',
     listener: (payload: NativeSharePayload) => void,

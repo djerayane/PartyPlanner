@@ -21,8 +21,8 @@ import {
 import {
   parseSharePayload,
   type IncomingSharePayload,
-  type RawIncomingSharePayload,
 } from '@/sharing/sharePayload';
+import type { NativeSharePayload } from '../modules/partyplanner-share-intent';
 import type { CountryCode } from '@/domain/phone';
 import { useAppTheme } from '@/theme/tokens';
 
@@ -41,7 +41,7 @@ function IncomingShareCoordinator() {
     if (!sharingEnabled) return;
     let active = true;
     let receivedLiveShare = false;
-    const receive = (payload: RawIncomingSharePayload) => {
+    const receive = (payload: NativeSharePayload) => {
       if (!active) return;
       receivedLiveShare = true;
       setPendingShare(parseSharePayload(payload, defaultCountry));
@@ -75,7 +75,8 @@ function IncomingShareCoordinator() {
         : null;
 
   useEffect(() => {
-    if (!pendingShare || !eventId || phone === null) return;
+    if (!pendingShare?.token || !eventId || phone === null) return;
+    const acknowledgedToken = pendingShare.token;
     const params: { eventId: string; sharedPhone?: string; sharedName?: string } = { eventId };
     if (phone) {
       params.sharedPhone = phone;
@@ -83,12 +84,12 @@ function IncomingShareCoordinator() {
     }
 
     router.push({ pathname: '/events/[eventId]/register', params });
-    void clearInitialShare()
+    void clearInitialShare(acknowledgedToken)
       .catch(() => undefined)
       .finally(() => {
-        setPendingShare(null);
-        setSelectedEventId(null);
-        setSelectedPhone(null);
+        setPendingShare((current) =>
+          current?.token === acknowledgedToken ? null : current,
+        );
       });
   }, [eventId, pendingShare, phone, router]);
 

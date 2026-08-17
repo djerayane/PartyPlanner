@@ -16,7 +16,11 @@ const mockPush = jest.fn();
 const mockGetInitialShare = jest.fn();
 const mockClearInitialShare = jest.fn();
 const mockAddIncomingShareListener = jest.fn();
-let incomingShareListener: ((payload: { text?: string; mimeType?: string }) => void) | undefined;
+let incomingShareListener: ((payload: {
+  token: string;
+  text?: string;
+  mimeType?: string;
+}) => void) | undefined;
 
 jest.mock('expo-router', () => ({
   usePathname: () => mockPathname,
@@ -25,7 +29,7 @@ jest.mock('expo-router', () => ({
 
 jest.mock('@/sharing/incomingShare', () => ({
   getInitialShare: () => mockGetInitialShare(),
-  clearInitialShare: () => mockClearInitialShare(),
+  clearInitialShare: (token: string) => mockClearInitialShare(token),
   addIncomingShareListener: (listener: typeof incomingShareListener) =>
     mockAddIncomingShareListener(listener),
 }));
@@ -109,6 +113,7 @@ it('renders the home-list skeleton while the real root initialization is pending
 
 it('routes a cold-start share to the only upcoming event before clearing it', async () => {
   mockGetInitialShare.mockResolvedValue({
+    token: 'share-cold',
     mimeType: 'text/plain',
     text: 'Téléphone : 06 12 34 56 78',
   });
@@ -124,6 +129,7 @@ it('routes a cold-start share to the only upcoming event before clearing it', as
     params: { eventId: 'event-1', sharedPhone: '+33612345678' },
   }));
   await waitFor(() => expect(mockClearInitialShare).toHaveBeenCalledTimes(1));
+  expect(mockClearInitialShare).toHaveBeenCalledWith('share-cold');
   expect(mockPush.mock.invocationCallOrder[0]).toBeLessThan(
     mockClearInitialShare.mock.invocationCallOrder[0],
   );
@@ -144,6 +150,7 @@ it('asks for an event and then a phone when a warm share has several choices', a
   await waitFor(() => expect(incomingShareListener).toBeDefined());
 
   act(() => incomingShareListener?.({
+    token: 'share-several',
     mimeType: 'text/x-vcard',
     text: [
       'BEGIN:VCARD',
@@ -168,6 +175,7 @@ it('asks for an event and then a phone when a warm share has several choices', a
     },
   }));
   await waitFor(() => expect(mockClearInitialShare).toHaveBeenCalledTimes(1));
+  expect(mockClearInitialShare).toHaveBeenCalledWith('share-several');
 });
 
 it('opens the paste-ready registration form when a warm share has no phone', async () => {
@@ -180,6 +188,7 @@ it('opens the paste-ready registration form when a warm share has no phone', asy
   await waitFor(() => expect(incomingShareListener).toBeDefined());
 
   act(() => incomingShareListener?.({
+    token: 'share-no-phone',
     mimeType: 'text/plain',
     text: 'Je vous envoie le contact dans un prochain message.',
   }));
@@ -189,4 +198,44 @@ it('opens the paste-ready registration form when a warm share has no phone', asy
     params: { eventId: 'event-1' },
   }));
   await waitFor(() => expect(mockClearInitialShare).toHaveBeenCalledTimes(1));
+  expect(mockClearInitialShare).toHaveBeenCalledWith('share-no-phone');
+});
+
+it('keeps a newer share when the older token acknowledgment resolves later', async () => {
+  let resolveOlderClear: (() => void) | undefined;
+  mockGetInitialShare.mockResolvedValue({
+    token: 'share-a',
+    mimeType: 'text/plain',
+    text: 'Téléphone : 06 12 34 56 78',
+  });
+  mockClearInitialShare.mockImplementation((token: string) => {
+    if (token !== 'share-a') return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      resolveOlderClear = resolve;
+    });
+  });
+  const repository = new TestRepository({ events: [makeEvent()] });
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <RootNavigator />
+    </AppServicesProvider>,
+  );
+
+  await waitFor(() => expect(mockClearInitialShare).toHaveBeenCalledWith('share-a'));
+  act(() => incomingShareListener?.({
+    token: 'share-b',
+    mimeType: 'text/plain',
+    text: '06 12 34 56 78 ou 07 11 22 33 44',
+  }));
+  expect(await view.findByText('Choisissez un numéro')).toBeTruthy();
+
+  await act(async () => resolveOlderClear?.());
+  expect(view.getByText('Choisissez un numéro')).toBeTruthy();
+
+  fireEvent.press(view.getByRole('button', { name: '+33711223344' }));
+  await waitFor(() => expect(mockPush).toHaveBeenLastCalledWith({
+    pathname: '/events/[eventId]/register',
+    params: { eventId: 'event-1', sharedPhone: '+33711223344' },
+  }));
+  await waitFor(() => expect(mockClearInitialShare).toHaveBeenCalledWith('share-b'));
 });

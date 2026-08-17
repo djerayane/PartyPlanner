@@ -6,74 +6,96 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import expo.modules.core.interfaces.ReactActivityLifecycleListener
-import java.util.concurrent.CopyOnWriteArraySet
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
-internal data class PendingSharePayload(
-  val text: String?,
-  val mimeType: String?,
-) {
-  fun toMap(): Map<String, String> = buildMap {
-    text?.let { put("text", it) }
-    mimeType?.let { put("mimeType", it) }
-  }
-}
+internal const val SHARE_TOKEN_EXTRA = "expo.modules.partyplannershare.SHARE_TOKEN"
 
-internal object PartyPlannerShareStore {
-  @Volatile
-  private var pending: PendingSharePayload? = null
-  private val listeners = CopyOnWriteArraySet<(PendingSharePayload) -> Unit>()
-
-  fun current(): PendingSharePayload? = pending
-
-  fun set(payload: PendingSharePayload) {
-    pending = payload
-    listeners.forEach { listener -> listener(payload) }
-  }
-
-  fun clear() {
-    pending = null
-  }
-
-  fun addListener(listener: (PendingSharePayload) -> Unit) {
-    listeners.add(listener)
-  }
-
-  fun removeListener(listener: (PendingSharePayload) -> Unit) {
-    listeners.remove(listener)
-  }
-}
+private data class ShareIntentRequest(
+  val token: String,
+  val mimeType: String,
+  val directText: String?,
+  val streamUri: Uri?,
+)
 
 class ShareIntentLifecycleListener(activityContext: Context) :
   ReactActivityLifecycleListener {
   private val applicationContext = activityContext.applicationContext
+  private val worker = Executors.newSingleThreadExecutor()
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val inFlightTokens = ConcurrentHashMap.newKeySet<String>()
+  private val destroyed = AtomicBoolean(false)
 
   override fun onCreate(activity: Activity, savedInstanceState: Bundle?) {
-    receive(activity, activity.intent)
+    receiveAsync(activity, activity.intent)
   }
 
   override fun onNewIntent(intent: Intent): Boolean {
-    receive(applicationContext, intent)
+    receiveAsync(applicationContext, intent)
     return false
   }
 
-  private fun receive(context: Context, intent: Intent?) {
-    val payload = parseShareIntent(context, intent) ?: return
-    PartyPlannerShareStore.set(payload)
+  override fun onDestroy(activity: Activity) {
+    destroyed.set(true)
+    inFlightTokens.clear()
+    worker.shutdownNow()
   }
 
-  private fun parseShareIntent(context: Context, intent: Intent?): PendingSharePayload? {
+  private fun receiveAsync(context: Context, intent: Intent?) {
+    val request = createRequest(intent) ?: return
+    if (!PartyPlannerShareStore.shouldProcess(request.token)) return
+    if (!inFlightTokens.add(request.token)) return
+    try {
+      worker.execute {
+        val payload = parseShareIntent(context, request)
+        mainHandler.post {
+          inFlightTokens.remove(request.token)
+          if (!destroyed.get()) PartyPlannerShareStore.publish(payload)
+        }
+      }
+    } catch (_: RejectedExecutionException) {
+      inFlightTokens.remove(request.token)
+    }
+  }
+
+  private fun createRequest(intent: Intent?): ShareIntentRequest? {
     if (intent?.action != Intent.ACTION_SEND) return null
     val mimeType = intent.type?.substringBefore(';')?.trim()?.lowercase() ?: return null
     if (mimeType !in SUPPORTED_MIME_TYPES) return null
-
+    val token = intent.getStringExtra(SHARE_TOKEN_EXTRA)
+      ?: UUID.randomUUID().toString().also { generated ->
+        intent.putExtra(SHARE_TOKEN_EXTRA, generated)
+      }
     val directText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-    val text = if (mimeType == "text/plain") {
-      directText
-    } else {
-      directText ?: sharedStreamUri(intent)?.let { uri -> readSharedText(context, uri) }
-    }
-    return PendingSharePayload(text = text, mimeType = mimeType)
+    return ShareIntentRequest(
+      token = token,
+      mimeType = mimeType,
+      directText = directText,
+      streamUri = if (mimeType == "text/plain" || directText != null) {
+        null
+      } else {
+        sharedStreamUri(intent)
+      },
+    )
+  }
+
+  private fun parseShareIntent(
+    context: Context,
+    request: ShareIntentRequest,
+  ): PendingSharePayload {
+    val text = request.directText
+      ?: request.streamUri?.let { uri -> readSharedText(context, uri) }
+    return PendingSharePayload(
+      token = request.token,
+      text = text,
+      mimeType = request.mimeType,
+    )
   }
 
   private fun sharedStreamUri(intent: Intent): Uri? {
