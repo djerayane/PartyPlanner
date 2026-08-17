@@ -50,11 +50,47 @@ export function createContactDirectory(
   defaultCountry: CountryCode,
 ): ContactDirectory {
   let loaded = false;
+  let loadGeneration = 0;
+  let loadPromise: Promise<void> | null = null;
   let namesByPhone = new Map<string, string>();
 
   const refresh = () => {
+    loadGeneration += 1;
     loaded = false;
+    loadPromise = null;
     namesByPhone = new Map();
+  };
+
+  const loadContacts = async () => {
+    if (loaded) return;
+    if (!loadPromise) {
+      const generation = loadGeneration;
+      const pending = (async () => {
+        const nextNames = new Map<string, string>();
+        const contacts = await source.listPhoneContacts();
+        for (const contact of contacts) {
+          const name = trimmed(contact.name);
+          if (!name) continue;
+          for (const contactPhone of contact.phones) {
+            const normalized = normalizePhone(contactPhone, defaultCountry);
+            if (normalized.kind === 'valid' && !nextNames.has(normalized.e164)) {
+              nextNames.set(normalized.e164, name);
+            }
+          }
+        }
+        if (generation === loadGeneration) {
+          namesByPhone = nextNames;
+          loaded = true;
+        }
+      })();
+      loadPromise = pending;
+    }
+    const pending = loadPromise;
+    try {
+      await pending;
+    } finally {
+      if (loadPromise === pending) loadPromise = null;
+    }
   };
 
   return {
@@ -93,24 +129,11 @@ export function createContactDirectory(
       }
 
       if (!loaded) {
-        const nextNames = new Map<string, string>();
         try {
-          const contacts = await source.listPhoneContacts();
-          for (const contact of contacts) {
-            const name = trimmed(contact.name);
-            if (!name) continue;
-            for (const contactPhone of contact.phones) {
-              const normalized = normalizePhone(contactPhone, defaultCountry);
-              if (normalized.kind === 'valid' && !nextNames.has(normalized.e164)) {
-                nextNames.set(normalized.e164, name);
-              }
-            }
-          }
+          await loadContacts();
         } catch {
           return null;
         }
-        namesByPhone = nextNames;
-        loaded = true;
       }
 
       return namesByPhone.get(target.e164) ?? null;

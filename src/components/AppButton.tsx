@@ -4,28 +4,61 @@ import { Pressable, StyleSheet, Text } from 'react-native';
 import { fr } from '@/copy/fr';
 import { useAppTheme } from '@/theme/tokens';
 
-type AppButtonProps = Omit<ComponentProps<typeof Pressable>, 'children' | 'style'> & { label: string };
+type AppButtonProps = Omit<ComponentProps<typeof Pressable>, 'children' | 'style'> & {
+  label: string;
+  selected?: boolean;
+  variant?: 'filter' | 'primary';
+};
 
-export function AppButton({ disabled = false, label, onPress, ...props }: AppButtonProps) {
+export function AppButton({
+  accessibilityState,
+  disabled = false,
+  label,
+  onPress,
+  selected = false,
+  variant = 'primary',
+  ...props
+}: AppButtonProps) {
   const theme = useAppTheme();
   const isDisabled = Boolean(disabled);
-  const visibleLabel = isDisabled ? `${label} ${fr.form.unavailable}` : label;
+  const isFilter = variant === 'filter';
+  const visibleLabel = isDisabled
+    ? `${label} ${fr.form.unavailable}`
+    : isFilter && selected
+      ? `✓ ${label}`
+      : label;
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled: isDisabled }}
+      accessibilityState={{
+        ...accessibilityState,
+        disabled: isDisabled,
+        selected: isFilter ? selected : accessibilityState?.selected,
+      }}
       disabled={isDisabled}
       onPress={onPress}
       style={({ pressed }) => [styles.button, {
-        backgroundColor: isDisabled ? theme.surfaceMuted : theme.accent,
+        backgroundColor: isDisabled
+          ? theme.surfaceMuted
+          : isFilter && !selected
+            ? theme.surface
+            : theme.accent,
+        borderColor: isFilter ? (selected ? theme.accent : theme.border) : 'transparent',
+        borderWidth: isFilter ? 1 : 0,
         borderRadius: theme.radii.control,
         minHeight: theme.controlHeight,
         opacity: pressed && !isDisabled ? 0.88 : isDisabled ? 0.55 : 1,
         transform: [{ scale: pressed && !isDisabled ? 0.98 : 1 }],
       }]}
       {...props}>
-      <Text numberOfLines={1} style={[styles.label, { color: isDisabled ? theme.textMuted : theme.onAccent }]}>
+      <Text numberOfLines={1} style={[styles.label, {
+        color: isDisabled
+          ? theme.textMuted
+          : isFilter && !selected
+            ? theme.text
+            : theme.onAccent,
+      }]}>
         {visibleLabel}
       </Text>
     </Pressable>

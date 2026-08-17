@@ -25,18 +25,19 @@ class MemoryCheckInRepository implements CheckInRepository {
   attendance: AttendanceRecord | null = null;
   blocks: BlockedPhoneRecord[] = [];
   hideAttendanceLookup = false;
+  registrations: RegistrationRecord[] = [registration];
 
   async findRegistrationByQrToken(token: string): Promise<RegistrationRecord | null> {
-    return token === registration.qrToken ? registration : null;
+    return this.registrations.find((candidate) => candidate.qrToken === token) ?? null;
   }
 
   async findRegistrationByNumber(
     eventId: string,
     entryNumber: number,
   ): Promise<RegistrationRecord | null> {
-    return eventId === registration.eventId && entryNumber === registration.entryNumber
-      ? registration
-      : null;
+    return this.registrations.find(
+      (candidate) => candidate.eventId === eventId && candidate.entryNumber === entryNumber,
+    ) ?? null;
   }
 
   async getAttendance(registrationId: string): Promise<AttendanceRecord | null> {
@@ -89,7 +90,11 @@ describe('check-in rules', () => {
     const repository = new MemoryCheckInRepository();
 
     await expect(
-      checkInByQr(makeQrPayload(registration.qrToken), { repository, now: () => now }),
+      checkInByQr(
+        makeQrPayload(registration.qrToken),
+        { repository, now: () => now },
+        { expectedEventId: registration.eventId },
+      ),
     ).resolves.toEqual({
       kind: 'checked-in',
       registration,
@@ -106,7 +111,11 @@ describe('check-in rules', () => {
     };
 
     await expect(
-      checkInByQr(makeQrPayload(registration.qrToken), { repository, now: () => now }),
+      checkInByQr(
+        makeQrPayload(registration.qrToken),
+        { repository, now: () => now },
+        { expectedEventId: registration.eventId },
+      ),
     ).resolves.toEqual({
       kind: 'already-checked-in',
       registration,
@@ -118,11 +127,19 @@ describe('check-in rules', () => {
     const repository = new MemoryCheckInRepository();
     const deps = { repository, now: () => now };
 
-    await expect(checkInByQr(makeQrPayload(registration.qrToken), deps)).resolves.toMatchObject({
+    await expect(checkInByQr(
+      makeQrPayload(registration.qrToken),
+      deps,
+      { expectedEventId: registration.eventId },
+    )).resolves.toMatchObject({
       kind: 'checked-in',
     });
     repository.hideAttendanceLookup = true;
-    await expect(checkInByQr(makeQrPayload(registration.qrToken), deps)).resolves.toEqual({
+    await expect(checkInByQr(
+      makeQrPayload(registration.qrToken),
+      deps,
+      { expectedEventId: registration.eventId },
+    )).resolves.toEqual({
       kind: 'already-checked-in',
       registration,
       checkedInAt: now,
@@ -141,8 +158,32 @@ describe('check-in rules', () => {
     const repository = new MemoryCheckInRepository();
 
     await expect(
-      checkInByQr('not-a-partyplanner-code', { repository, now: () => now }),
+      checkInByQr(
+        'not-a-partyplanner-code',
+        { repository, now: () => now },
+        { expectedEventId: registration.eventId },
+      ),
     ).resolves.toEqual({ kind: 'invalid-qr' });
+  });
+
+  test('refuses a QR belonging to another event without recording attendance', async () => {
+    const repository = new MemoryCheckInRepository();
+    const otherEventRegistration: RegistrationRecord = {
+      ...registration,
+      eventId: 'event-2',
+      id: 'registration-2',
+      qrToken: 'other-event-token',
+    };
+    repository.registrations.push(otherEventRegistration);
+
+    await expect(
+      checkInByQr(
+        makeQrPayload(otherEventRegistration.qrToken),
+        { repository, now: () => now },
+        { expectedEventId: registration.eventId },
+      ),
+    ).resolves.toEqual({ kind: 'unknown' });
+    expect(repository.attendance).toBeNull();
   });
 
   test('requires an explicit override to check in a blocked registration', async () => {

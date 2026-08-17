@@ -5,6 +5,7 @@ import { Alert, TextInput } from 'react-native';
 import RegistrationDetailsScreen from '../../app/registrations/[registrationId]';
 import {
   createExpoContactDirectory,
+  resolveGuestLabel,
   type ContactDirectory,
 } from '@/contacts/contactDirectory';
 import { renderInvitationImage } from '@/sharing/invitation';
@@ -339,6 +340,92 @@ test('refreshes the current Android contact name when details regain focus', asy
   expect(await view.findByText('Nom du contact Android : Nouveau nom')).toBeTruthy();
   expect(view.queryByText('Nom du contact Android : Ancien nom')).toBeNull();
   expect(jest.mocked(directory.refresh).mock.calls.length).toBeGreaterThanOrEqual(2);
+});
+
+test('does not let a slow focus refresh overwrite a completed edit', async () => {
+  const registration = makeRegistration(14);
+  const staleLookup = deferred<string | null>();
+  let delayLookup = false;
+  const directory: ContactDirectory = {
+    getPermission: async () => 'granted',
+    refresh: jest.fn(),
+    requestAccess: async () => 'granted',
+    resolveByPhone: jest.fn(async () => (
+      delayLookup ? staleLookup.promise : 'Contact actuel'
+    )),
+  };
+  jest.mocked(createExpoContactDirectory).mockReturnValue(directory);
+  const repository = new TestRepository({
+    events: [makeEvent()],
+    registrations: [registration],
+    settings: {
+      ...new TestRepository().settings,
+      contactLookupEnabled: true,
+    },
+  });
+  const view = renderDetails(repository);
+
+  await view.findByText('Nom du contact Android : Contact actuel');
+  const callsBeforeRefresh = jest.mocked(directory.resolveByPhone).mock.calls.length;
+  delayLookup = true;
+  act(() => {
+    focusCallback?.();
+  });
+  await waitFor(() => expect(directory.resolveByPhone).toHaveBeenCalledTimes(
+    callsBeforeRefresh + 1,
+  ));
+
+  fireEvent.changeText(field(view, 'Nom facultatif'), 'Nom enregistré');
+  fireEvent.changeText(field(view, 'Invités supplémentaires'), '2');
+  fireEvent.press(view.getByRole('button', { name: 'Enregistrer les modifications' }));
+  expect(await view.findByText('Modifications enregistrées.')).toBeTruthy();
+
+  await act(async () => {
+    staleLookup.resolve('Contact obsolète');
+  });
+
+  expect(field(view, 'Nom facultatif').props.value).toBe('Nom enregistré');
+  expect(field(view, 'Invités supplémentaires').props.value).toBe('2');
+  expect(view.getByText('3 personnes')).toBeTruthy();
+  expect(view.queryByText('Nom du contact Android : Contact obsolète')).toBeNull();
+});
+
+test('clears old shared and Android names when the phone identity changes', async () => {
+  const registration = makeRegistration(14);
+  registration.sharedContactName = 'Ancien contact partagé';
+  let contactsAvailable = true;
+  const directory: ContactDirectory = {
+    getPermission: async () => contactsAvailable ? 'granted' : 'denied',
+    refresh: jest.fn(),
+    requestAccess: async () => contactsAvailable ? 'granted' : 'denied',
+    resolveByPhone: jest.fn(async () => (
+      contactsAvailable ? 'Ancien contact Android' : null
+    )),
+  };
+  jest.mocked(createExpoContactDirectory).mockReturnValue(directory);
+  const repository = new TestRepository({
+    events: [makeEvent()],
+    registrations: [registration],
+    settings: {
+      ...new TestRepository().settings,
+      contactLookupEnabled: true,
+    },
+  });
+  const view = renderDetails(repository);
+
+  expect(await view.findByText('Nom du contact Android : Ancien contact Android')).toBeTruthy();
+  contactsAvailable = false;
+  fireEvent.changeText(field(view, 'Téléphone'), '07 11 22 33 44');
+
+  await waitFor(() => {
+    expect(view.queryByText('Nom du contact Android : Ancien contact Android')).toBeNull();
+  });
+  fireEvent.press(view.getByRole('button', { name: 'Enregistrer les modifications' }));
+  expect(await view.findByText('Modifications enregistrées.')).toBeTruthy();
+
+  const saved = repository.registrations[0];
+  expect(saved.sharedContactName).toBeNull();
+  expect(resolveGuestLabel(saved, null)).toEqual({ primary: '07 11 22 33 44' });
 });
 
 test('confirms and undoes an accidental check-in', async () => {

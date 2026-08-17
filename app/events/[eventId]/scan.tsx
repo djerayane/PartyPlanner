@@ -50,7 +50,7 @@ export default function CheckInScreen() {
     try {
       const deps = { now: services.now, repository: services.repository };
       const nextResult = lookup.kind === 'qr'
-        ? await checkInByQr(lookup.value, deps, options)
+        ? await checkInByQr(lookup.value, deps, { ...options, expectedEventId: eventId })
         : await checkInByNumber(eventId, lookup.value, deps, options);
       setResult(nextResult);
       if (nextResult.kind === 'invalid-qr') setMode('number');
@@ -178,20 +178,31 @@ export default function CheckInScreen() {
   return (
     <Screen style={styles.cameraScreen}>
       {result ? (
-        <CheckInResult
-          actionLabel={result.kind === 'blocked'
-            ? 'Autoriser l’entrée'
-            : result.kind === 'unknown' || result.kind === 'invalid-qr' || result.kind === 'failure'
-              ? 'Saisir un numéro'
-              : 'Scanner un autre QR'}
-          onAction={result.kind === 'blocked'
-            ? overrideBlock
-            : result.kind === 'unknown' || result.kind === 'invalid-qr' || result.kind === 'failure'
-              ? openNumberEntry
-              : resetScanner}
-          result={result}
-          unknownKind="qr"
-        />
+        <>
+          <CheckInResult
+            actionLabel={result.kind === 'blocked'
+              ? 'Autoriser l’entrée'
+              : result.kind === 'unknown' || result.kind === 'invalid-qr' || result.kind === 'failure'
+                ? 'Saisir un numéro'
+                : 'Scanner un autre QR'}
+            onAction={result.kind === 'blocked'
+              ? overrideBlock
+              : result.kind === 'unknown' || result.kind === 'invalid-qr' || result.kind === 'failure'
+                ? openNumberEntry
+                : resetScanner}
+            result={result}
+            unknownKind="qr"
+          />
+          {result.kind === 'blocked' ? (
+            <>
+              <AppButton
+                label="Refuser et scanner un autre QR"
+                onPress={resetScanner}
+              />
+              <AppButton label="Saisir un numéro" onPress={openNumberEntry} />
+            </>
+          ) : null}
+        </>
       ) : (
         <>
           <Text selectable style={[styles.heading, { color: theme.text }]}>Scanner un QR</Text>

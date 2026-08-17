@@ -27,6 +27,10 @@ export interface CheckInOptions {
   blockOverride?: boolean;
 }
 
+export interface QrCheckInOptions extends CheckInOptions {
+  expectedEventId: string;
+}
+
 export type CheckInResult =
   | {
       kind: 'checked-in';
@@ -109,12 +113,15 @@ async function checkIn(
 export async function checkInByQr(
   payload: string,
   deps: CheckInDeps,
-  options: CheckInOptions = {},
+  options: QrCheckInOptions,
 ): Promise<CheckInResult> {
   const parsed = parseQrPayload(payload);
   if (parsed.kind === 'invalid') return { kind: 'invalid-qr' };
 
   const registration = await deps.repository.findRegistrationByQrToken(parsed.token);
+  if (registration && registration.eventId !== options.expectedEventId) {
+    return { kind: 'unknown' };
+  }
   return checkIn(registration, 'qr', deps, options);
 }
 

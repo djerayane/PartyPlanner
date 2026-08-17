@@ -119,8 +119,20 @@ test('filters rows without changing the people-based counts', async () => {
 
   expect(await view.findByText('6 personnes prévues')).toBeTruthy();
   expect(view.getByText('2 personnes arrivées')).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Tous 2' }).props.accessibilityState).toMatchObject({
+    selected: true,
+  });
+  expect(view.getByText('✓ Tous 2')).toBeTruthy();
   fireEvent.press(view.getByRole('button', { name: 'Absents 1' }));
 
+  expect(view.getByRole('button', { name: 'Tous 2' }).props.accessibilityState).toMatchObject({
+    selected: false,
+  });
+  expect(view.getByRole('button', { name: 'Absents 1' }).props.accessibilityState).toMatchObject({
+    selected: true,
+  });
+  expect(view.queryByText('✓ Tous 2')).toBeNull();
+  expect(view.getByText('✓ Absents 1')).toBeTruthy();
   expect(view.queryByText('Alice')).toBeNull();
   expect(view.getByText('Benoît')).toBeTruthy();
   expect(view.getByText('6 personnes prévues')).toBeTruthy();

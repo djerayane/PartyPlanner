@@ -103,4 +103,48 @@ describe('ContactDirectory', () => {
     );
     expect(listCount).toBe(2);
   });
+
+  it('shares one provider query across many concurrent guest lookups', async () => {
+    let listCount = 0;
+    let releaseContacts!: (contacts: { name: string; phones: string[] }[]) => void;
+    const contactsPromise = new Promise<{ name: string; phones: string[] }[]>((resolve) => {
+      releaseContacts = resolve;
+    });
+    const source: ContactDirectorySource = {
+      getPermission: async () => 'granted',
+      requestAccess: async () => 'granted',
+      listPhoneContacts: async () => {
+        listCount += 1;
+        return contactsPromise;
+      },
+    };
+    const directory = createContactDirectory(source, 'FR');
+    const phones = Array.from(
+      { length: 12 },
+      (_, index) => `+3360000${String(index + 1).padStart(4, '0')}`,
+    );
+
+    const lookups = phones.map((phone) => directory.resolveByPhone(phone));
+    await Promise.resolve();
+    releaseContacts(phones.map((phone, index) => ({
+      name: `Invité ${index + 1}`,
+      phones: [phone],
+    })));
+
+    await expect(Promise.all(lookups)).resolves.toEqual([
+      'Invité 1',
+      'Invité 2',
+      'Invité 3',
+      'Invité 4',
+      'Invité 5',
+      'Invité 6',
+      'Invité 7',
+      'Invité 8',
+      'Invité 9',
+      'Invité 10',
+      'Invité 11',
+      'Invité 12',
+    ]);
+    expect(listCount).toBe(1);
+  });
 });

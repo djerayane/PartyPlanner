@@ -86,6 +86,7 @@ export default function RegistrationDetailsScreen() {
   const cardRef = useRef<View>(null);
   const autoShareClaimedRegistrationIdRef = useRef<string | null>(null);
   const detailRequestRef = useRef(0);
+  const phoneContactRequestRef = useRef(0);
   const [data, setData] = useState<InvitationData | null>(null);
   const [contactName, setContactName] = useState<string | null>(null);
   const [shareData, setShareData] = useState<InvitationData | null>(null);
@@ -122,6 +123,7 @@ export default function RegistrationDetailsScreen() {
 
   const refreshDetails = useCallback(async () => {
     const request = ++detailRequestRef.current;
+    phoneContactRequestRef.current += 1;
     directory.refresh();
     try {
       const current = await readCurrent();
@@ -145,8 +147,26 @@ export default function RegistrationDetailsScreen() {
     void refreshDetails();
     return () => {
       detailRequestRef.current += 1;
+      phoneContactRequestRef.current += 1;
     };
   }, [refreshDetails]));
+
+  const resolveEditedPhoneContact = (value: string) => {
+    const request = ++phoneContactRequestRef.current;
+    setContactName(null);
+    if (!contactsEnabled) return;
+    const normalized = normalizePhone(value, defaultCountry);
+    if (normalized.kind === 'invalid') return;
+    void directory.resolveByPhone(normalized.e164).then((name) => {
+      if (request === phoneContactRequestRef.current) setContactName(name);
+    });
+  };
+
+  const changePhone = (value: string) => {
+    setPhone(value);
+    detailRequestRef.current += 1;
+    resolveEditedPhoneContact(value);
+  };
 
   const queueShare = useCallback(async () => {
     if (sharing) return;
@@ -232,6 +252,8 @@ export default function RegistrationDetailsScreen() {
     setSaveStatus(false);
     if (Object.keys(nextErrors).length > 0 || normalizedPhone.kind === 'invalid') return;
 
+    detailRequestRef.current += 1;
+    phoneContactRequestRef.current += 1;
     setSaving(true);
     try {
       const repository = services.repository;
@@ -288,16 +310,19 @@ export default function RegistrationDetailsScreen() {
       }
       if (decision.kind !== 'allowed') throw new Error('Invalid update');
 
+      const phoneChanged = normalizedPhone.e164 !== data.registration.phoneE164;
       const updated = await repository.updateRegistration({
         additionalGuests: parsedAdditionalGuests,
         displayName: displayName.trim() || null,
         id: data.registration.id,
         phoneE164: normalizedPhone.e164,
         qrToken: data.registration.qrToken,
-        sharedContactName: data.registration.sharedContactName,
+        sharedContactName: phoneChanged ? null : data.registration.sharedContactName,
         updatedAt: services.now(),
       });
+      detailRequestRef.current += 1;
       setData({ ...data, event, registration: updated });
+      if (phoneChanged) resolveEditedPhoneContact(updated.phoneE164);
       setWarning(null);
       setSaving(false);
       setSaveStatus(true);
@@ -319,6 +344,7 @@ export default function RegistrationDetailsScreen() {
 
   const checkIn = async (blockOverride = false) => {
     if (!data || !services.repository || attendanceBusy) return;
+    detailRequestRef.current += 1;
     setAttendanceBusy(true);
     try {
       const nextResult = await checkInByNumber(
@@ -348,6 +374,7 @@ export default function RegistrationDetailsScreen() {
           text: 'Annuler l’arrivée',
           style: 'destructive',
           onPress: () => {
+            detailRequestRef.current += 1;
             void undoCheckIn(data.registration.id, {
               now: services.now,
               repository: services.repository!,
@@ -373,6 +400,7 @@ export default function RegistrationDetailsScreen() {
           text: 'Supprimer',
           style: 'destructive',
           onPress: () => {
+            detailRequestRef.current += 1;
             void services.repository!.deleteRegistration(data.registration.id)
               .then(() => {
                 refreshAppData();
@@ -488,7 +516,7 @@ export default function RegistrationDetailsScreen() {
           autoComplete="tel"
           keyboardType="phone-pad"
           label="Téléphone"
-          onChangeText={setPhone}
+          onChangeText={changePhone}
           value={phone}
         />
         {errors.phone ? (

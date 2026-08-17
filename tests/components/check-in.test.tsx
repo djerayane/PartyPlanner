@@ -128,6 +128,22 @@ test('shows unknown QR and keeps numeric entry available', async () => {
   expect(numberField(view)).toBeTruthy();
 });
 
+test('refuses a QR from another event without recording its attendance', async () => {
+  const { repository } = makeRepository();
+  const otherEventRegistration = makeRegistration(8);
+  otherEventRegistration.eventId = 'event-2';
+  otherEventRegistration.qrToken = 'other-event-token';
+  repository.registrations.push(otherEventRegistration);
+  const view = renderCheckIn(repository);
+
+  fireEvent(await view.findByTestId('camera-view'), 'barcodeScanned', {
+    data: makeQrPayload(otherEventRegistration.qrToken),
+  });
+
+  expect(await view.findByText('Invitation introuvable')).toBeTruthy();
+  expect(repository.attendance).toHaveLength(0);
+});
+
 test('routes an unreadable QR directly to numeric entry', async () => {
   const { repository } = makeRepository();
   const view = renderCheckIn(repository);
@@ -167,6 +183,38 @@ test('uses the same result component for numeric entry and allows a blocked over
   expect(view.getByText('Entrée n° 7')).toBeTruthy();
   expect(view.getByText('3 personnes autorisées')).toBeTruthy();
   expect(repository.attendance).toHaveLength(1);
+});
+
+test('refuses a blocked QR and unlocks the scanner for the next guest', async () => {
+  const { registration, repository } = makeRepository();
+  const nextRegistration = makeRegistration(8);
+  nextRegistration.displayName = 'Benoît Durand';
+  repository.registrations.push(nextRegistration);
+  repository.blocks.push({
+    phoneE164: registration.phoneE164,
+    explanation: 'Absence non signalée',
+    sourceEventId: 'event-old',
+    blockedAt: '2026-08-17T18:15:00.000Z',
+  });
+  const view = renderCheckIn(repository);
+
+  fireEvent(await view.findByTestId('camera-view'), 'barcodeScanned', {
+    data: makeQrPayload(registration.qrToken),
+  });
+  expect(await view.findByText('Entrée bloquée')).toBeTruthy();
+  fireEvent.press(view.getByRole('button', { name: 'Refuser et scanner un autre QR' }));
+
+  expect(repository.attendance).toHaveLength(0);
+  fireEvent(await view.findByTestId('camera-view'), 'barcodeScanned', {
+    data: makeQrPayload(nextRegistration.qrToken),
+  });
+  expect(await view.findByText('Arrivée enregistrée')).toBeTruthy();
+  expect(view.getByText('Benoît Durand')).toBeTruthy();
+  expect(repository.attendance).toEqual([{
+    checkedInAt: '2026-08-18T18:15:00.000Z',
+    method: 'qr',
+    registrationId: nextRegistration.id,
+  }]);
 });
 
 test('reports attendance before a block added after check-in', async () => {

@@ -152,9 +152,27 @@ export default function EventDetailsScreen() {
         <AppButton label="Saisir un numéro" onPress={() => openScanner('number')} />
       </View>
       <View accessibilityRole="tablist" style={styles.filters}>
-        <AppButton label={`Tous ${data.registrations.length}`} onPress={() => setFilter('all')} />
-        <AppButton label={`Arrivés ${arrived.length}`} onPress={() => setFilter('arrived')} />
-        <AppButton label={`Absents ${absent.length}`} onPress={() => setFilter('absent')} />
+        <AppButton
+          accessibilityLabel={`Tous ${data.registrations.length}`}
+          label={`Tous ${data.registrations.length}`}
+          onPress={() => setFilter('all')}
+          selected={filter === 'all'}
+          variant="filter"
+        />
+        <AppButton
+          accessibilityLabel={`Arrivés ${arrived.length}`}
+          label={`Arrivés ${arrived.length}`}
+          onPress={() => setFilter('arrived')}
+          selected={filter === 'arrived'}
+          variant="filter"
+        />
+        <AppButton
+          accessibilityLabel={`Absents ${absent.length}`}
+          label={`Absents ${absent.length}`}
+          onPress={() => setFilter('absent')}
+          selected={filter === 'absent'}
+          variant="filter"
+        />
       </View>
       <View style={styles.guestList}>
         {visibleRegistrations.length === 0 ? (
