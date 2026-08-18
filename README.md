@@ -11,6 +11,23 @@ npm start
 npm test
 ```
 
+## Lancer sur Android
+
+PartyPlanner utilise du code Android natif et ne peut donc pas fonctionner dans Expo Go.
+Avec un téléphone connecté en USB et visible par `adb devices`, lancez :
+
+```bash
+npm run android
+```
+
+Cette commande compile et installe l’application PartyPlanner sur le téléphone. La première
+compilation est plus longue. Pour les lancements suivants, si l’application est déjà installée
+et que le code natif n’a pas changé, démarrez seulement Metro avec :
+
+```bash
+npm run android:metro
+```
+
 ## Verification
 
 Run the release-candidate checks with:
