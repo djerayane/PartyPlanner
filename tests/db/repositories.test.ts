@@ -225,6 +225,16 @@ describe('PartyPlannerRepository transactions', () => {
     repo = createPartyPlannerRepository(database);
     await repo.createEvent(firstEvent);
     await repo.createEvent(secondEvent);
+    await database.runAsync(
+      `UPDATE settings SET
+        backup_generation = 0,
+        backup_status = 'disabled',
+        backup_claim_owner = NULL,
+        backup_claim_generation = NULL,
+        backup_claim_expires_at = NULL
+      WHERE id = ?`,
+      [1],
+    );
   });
 
   afterEach(() => {
@@ -705,7 +715,7 @@ describe('PartyPlannerRepository transactions', () => {
       blockExplanationMessageTemplate: 'Message de blocage',
       backupFolderUri: 'content://drive/folder',
       lastSuccessfulBackupAt: '2026-08-18T11:00:00.000Z',
-      backupStatus: 'up_to_date',
+      backupStatus: 'pending',
     });
     await expect(
       repo.updateSettings({ backupFolderUri: null, lastSuccessfulBackupAt: null }),
@@ -761,6 +771,80 @@ describe('PartyPlannerRepository transactions', () => {
     });
   });
 
+  test('commits user data and its pending generation in the same SQLite statement', async () => {
+    await repo.updateSettings({
+      backupFolderUri: 'content://drive/folder',
+      backupStatus: 'up_to_date',
+    });
+
+    await repo.createEvent({ ...firstEvent, id: 'event-atomic' });
+
+    await expect(database.getFirstAsync<{
+      backup_generation: number;
+      backup_status: string;
+    }>(
+      'SELECT backup_generation, backup_status FROM settings WHERE id = ?',
+      [1],
+    )).resolves.toEqual({ backup_generation: 1, backup_status: 'pending' });
+  });
+
+  test('rolls back user data when the in transaction backup marker fails', async () => {
+    await repo.updateSettings({
+      backupFolderUri: 'content://drive/folder',
+      backupStatus: 'up_to_date',
+    });
+    await database.execAsync(`
+      CREATE TEMP TRIGGER fail_backup_marker
+      BEFORE UPDATE OF backup_generation ON settings
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated marker crash');
+      END;
+    `);
+
+    await expect(repo.createEvent({ ...firstEvent, id: 'event-crash' })).rejects.toEqual({
+      code: 'CONSTRAINT',
+      message: 'Unable to create event',
+    });
+
+    await expect(repo.getEvent('event-crash')).resolves.toBeNull();
+    await expect(database.getFirstAsync<{
+      backup_generation: number;
+      backup_status: string;
+    }>(
+      'SELECT backup_generation, backup_status FROM settings WHERE id = ?',
+      [1],
+    )).resolves.toEqual({ backup_generation: 0, backup_status: 'up_to_date' });
+  });
+
+  test('rolls back restore when its in transaction backup marker fails', async () => {
+    const data = await repo.exportBackupData();
+    await repo.updateSettings({
+      backupFolderUri: 'content://drive/folder',
+      backupStatus: 'up_to_date',
+    });
+    await database.execAsync(`
+      CREATE TEMP TRIGGER fail_restore_backup_marker
+      BEFORE UPDATE OF backup_generation ON settings
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated restore marker crash');
+      END;
+    `);
+
+    await expect(repo.restoreBackupData(data)).rejects.toEqual({
+      code: 'CONSTRAINT',
+      message: 'Unable to restore backup',
+    });
+
+    await expect(repo.listEvents()).resolves.toHaveLength(2);
+    await expect(database.getFirstAsync<{
+      backup_generation: number;
+      backup_status: string;
+    }>(
+      'SELECT backup_generation, backup_status FROM settings WHERE id = ?',
+      [1],
+    )).resolves.toEqual({ backup_generation: 0, backup_status: 'up_to_date' });
+  });
+
   test('allows an expired backup claim to be recovered without releasing another owner', async () => {
     await repo.updateSettings({ backupFolderUri: 'content://drive/folder' });
     await repo.markBackupPending();
@@ -793,6 +877,19 @@ describe('PartyPlannerRepository transactions', () => {
 
   test('upgrades a version one settings table with durable backup coordination', async () => {
     await database.execAsync(`
+      DROP TRIGGER backup_events_insert;
+      DROP TRIGGER backup_events_update;
+      DROP TRIGGER backup_events_delete;
+      DROP TRIGGER backup_registrations_insert;
+      DROP TRIGGER backup_registrations_update;
+      DROP TRIGGER backup_registrations_delete;
+      DROP TRIGGER backup_attendance_insert;
+      DROP TRIGGER backup_attendance_update;
+      DROP TRIGGER backup_attendance_delete;
+      DROP TRIGGER backup_blocked_phones_insert;
+      DROP TRIGGER backup_blocked_phones_update;
+      DROP TRIGGER backup_blocked_phones_delete;
+      DROP TRIGGER backup_user_settings_update;
       ALTER TABLE settings DROP COLUMN backup_claim_expires_at;
       ALTER TABLE settings DROP COLUMN backup_claim_generation;
       ALTER TABLE settings DROP COLUMN backup_claim_owner;

@@ -79,6 +79,14 @@ class PartyPlannerDocumentTreeModule : Module() {
       }
     }
 
+    AsyncFunction("listPersistedTreeUris") { promise: Promise ->
+      try {
+        promise.resolve(persistedTreeUris())
+      } catch (error: Exception) {
+        reject(promise, PROVIDER_UNAVAILABLE, "Impossible de lire les autorisations de dossiers.", error)
+      }
+    }
+
     AsyncFunction("releasePersistableUriPermission") { treeUri: String, promise: Promise ->
       try {
         releaseTree(parseTreeUri(treeUri))
@@ -113,6 +121,32 @@ class PartyPlannerDocumentTreeModule : Module() {
       try {
         val files = requireTree(parseTreeUri(treeUri)).listFiles()
           .filter { it.isFile && it.name?.startsWith(RECOVERY_PREFIX) == true }
+          .mapNotNull { file ->
+            val name = file.name ?: return@mapNotNull null
+            mapOf<String, Any>(
+              "uri" to file.uri.toString(),
+              "name" to name,
+              "modifiedAt" to file.lastModified().toDouble(),
+            )
+          }
+        promise.resolve(files)
+      } catch (error: SecurityException) {
+        rejectTreeSecurity(promise, treeUri, error)
+      } catch (error: IllegalArgumentException) {
+        reject(promise, INVALID_URI, "Le dossier sélectionné est invalide.", error)
+      } catch (error: Exception) {
+        reject(promise, PROVIDER_UNAVAILABLE, "Impossible de lire le dossier sélectionné.", error)
+      }
+    }
+
+    AsyncFunction("listLatestFiles") { treeUri: String, promise: Promise ->
+      try {
+        val files = requireTree(parseTreeUri(treeUri)).listFiles()
+          .filter { file ->
+            file.isFile && file.name?.let { name ->
+              name == LEGACY_LATEST_NAME || name.startsWith(LATEST_PREFIX)
+            } == true
+          }
           .mapNotNull { file ->
             val name = file.name ?: return@mapNotNull null
             mapOf<String, Any>(
@@ -275,6 +309,16 @@ class PartyPlannerDocumentTreeModule : Module() {
     }
   }
 
+  private fun persistedTreeUris(): List<String> {
+    val context = appContext.reactContext
+      ?: throw FileNotFoundException("React context unavailable")
+    return context.contentResolver.persistedUriPermissions
+      .map { it.uri }
+      .filter(DocumentsContract::isTreeUri)
+      .map(Uri::toString)
+      .distinct()
+  }
+
   private fun hasTreeAccess(uri: Uri): Boolean =
     PersistedGrantPolicy.hasExactReadWriteGrant(uri.toString(), persistedGrants())
 
@@ -384,6 +428,8 @@ class PartyPlannerDocumentTreeModule : Module() {
     private const val RESTORE_REQUEST_CODE = 7311
     private const val JSON_MIME_TYPE = "application/json"
     private const val RECOVERY_PREFIX = "partyplanner-recovery-"
+    private const val LATEST_PREFIX = "partyplanner-latest-"
+    private const val LEGACY_LATEST_NAME = "partyplanner-latest.json"
     private const val PERMISSION_REVOKED = "PERMISSION_REVOKED"
     private const val PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
     private const val WRITE_FAILED = "WRITE_FAILED"

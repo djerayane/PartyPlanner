@@ -177,6 +177,7 @@ export function AppServicesProvider({
           },
         });
         backupServiceRef.current = service;
+        void service.reconcilePersistedGrants().catch(() => undefined);
         const backupAwareRepository = createBackupAwareRepository(
           baseRepository,
           (pendingAlreadyRecorded) => service.schedule(pendingAlreadyRecorded),

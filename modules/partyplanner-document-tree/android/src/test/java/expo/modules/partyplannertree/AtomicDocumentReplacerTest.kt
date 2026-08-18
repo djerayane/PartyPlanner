@@ -84,11 +84,43 @@ class AtomicDocumentReplacerTest {
     assertTrue(error.message!!.contains("installation"))
   }
 
+  @Test
+  fun preservesSecurityExceptionClassificationWhileAttemptingRecovery() {
+    val canonical = FakeDocument("partyplanner-latest.json")
+    val temporary = FakeDocument(
+      ".partyplanner-new.tmp",
+      renameError = SecurityException("grant revoked"),
+    )
+
+    assertThrows(SecurityException::class.java) {
+      AtomicDocumentReplacer().install(canonical, temporary, "partyplanner-latest.json")
+    }
+
+    assertEquals("partyplanner-latest.json", canonical.name)
+    assertTrue(temporary.deleted)
+  }
+
+  @Test
+  fun preservesSecurityExceptionFromOldDocumentCleanup() {
+    val canonical = FakeDocument(
+      "partyplanner-latest.json",
+      deleteError = SecurityException("grant revoked during delete"),
+    )
+    val temporary = FakeDocument(".partyplanner-new.tmp")
+
+    assertThrows(SecurityException::class.java) {
+      AtomicDocumentReplacer().install(canonical, temporary, "partyplanner-latest.json")
+    }
+
+    assertEquals("partyplanner-latest.json", temporary.name)
+  }
+
   private class FakeDocument(
     override var name: String,
     private val renameResults: MutableList<Boolean> = mutableListOf(),
     private val deleteResult: Boolean = true,
     private var renameError: Exception? = null,
+    private var deleteError: Exception? = null,
   ) : ReplaceDocument {
     var deleted = false
     var renameCalls = 0
@@ -105,6 +137,10 @@ class AtomicDocumentReplacerTest {
     }
 
     override fun delete(): Boolean {
+      deleteError?.let { error ->
+        deleteError = null
+        throw error
+      }
       if (deleteResult) deleted = true
       return deleteResult
     }

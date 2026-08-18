@@ -27,15 +27,26 @@ class SettingsDestination implements BackupDestination {
   restoreContent = '';
   writes: string[] = [];
   releasedTrees: string[] = [];
+  persistedTreeUris: string[] = [];
 
-  async chooseTree() { return this.chosenTree; }
+  async chooseTree() {
+    if (this.chosenTree && !this.persistedTreeUris.includes(this.chosenTree)) {
+      this.persistedTreeUris.push(this.chosenTree);
+    }
+    return this.chosenTree;
+  }
+  async listPersistedTreeUris() { return [...this.persistedTreeUris]; }
   async hasAccess() { return true; }
   async writeAtomic(_treeUri: string, fileName: string) { this.writes.push(fileName); }
   async listRecoveryFiles(): Promise<RecoveryFile[]> { return []; }
+  async listLatestFiles(): Promise<RecoveryFile[]> { return []; }
   async deleteFile() {}
   async readFile() { return this.restoreContent; }
   async chooseRestoreFile() { return this.restoreFile; }
-  async releaseTree(treeUri: string) { this.releasedTrees.push(treeUri); }
+  async releaseTree(treeUri: string) {
+    this.releasedTrees.push(treeUri);
+    this.persistedTreeUris = this.persistedTreeUris.filter((uri) => uri !== treeUri);
+  }
 }
 
 function renderSettings(repository: TestRepository, destination = new SettingsDestination()) {
@@ -79,6 +90,7 @@ test('disables backup and releases the persisted tree grant', async () => {
     },
   });
   const { destination, view } = renderSettings(repository);
+  destination.persistedTreeUris = ['content://drive/old-folder'];
 
   fireEvent.press(await view.findByRole('button', { name: 'Désactiver la sauvegarde' }));
 

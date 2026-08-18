@@ -1,6 +1,6 @@
 import type { SqlDatabase } from './client';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const MIGRATION_1 = `
   CREATE TABLE events (
@@ -81,6 +81,94 @@ const MIGRATION_2 = `
   ALTER TABLE settings ADD COLUMN backup_claim_expires_at TEXT;
 `;
 
+const MIGRATION_3 = `
+  CREATE TRIGGER backup_events_insert AFTER INSERT ON events BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+  CREATE TRIGGER backup_events_update
+  AFTER UPDATE OF name, starts_at, location, capacity, status, created_at, updated_at ON events BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+  CREATE TRIGGER backup_events_delete AFTER DELETE ON events BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+
+  CREATE TRIGGER backup_registrations_insert AFTER INSERT ON registrations BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+  CREATE TRIGGER backup_registrations_update AFTER UPDATE ON registrations BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+  CREATE TRIGGER backup_registrations_delete AFTER DELETE ON registrations BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+
+  CREATE TRIGGER backup_attendance_insert AFTER INSERT ON attendance BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+  CREATE TRIGGER backup_attendance_update AFTER UPDATE ON attendance BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+  CREATE TRIGGER backup_attendance_delete AFTER DELETE ON attendance BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+
+  CREATE TRIGGER backup_blocked_phones_insert AFTER INSERT ON blocked_phones BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+  CREATE TRIGGER backup_blocked_phones_update AFTER UPDATE ON blocked_phones BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+  CREATE TRIGGER backup_blocked_phones_delete AFTER DELETE ON blocked_phones BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+
+  CREATE TRIGGER backup_user_settings_update
+  AFTER UPDATE OF default_country, contact_lookup_enabled,
+    invitation_message_template, block_explanation_message_template ON settings BEGIN
+    UPDATE settings SET
+      backup_generation = backup_generation + 1,
+      backup_status = CASE WHEN backup_folder_uri IS NULL THEN 'disabled' ELSE 'pending' END
+    WHERE id = 1;
+  END;
+`;
+
 interface MetadataRow {
   value: string;
 }
@@ -118,6 +206,17 @@ export async function migrateDatabase(database: SqlDatabase): Promise<void> {
   if (currentVersion < 2) {
     await database.withExclusiveTransactionAsync(async (transaction) => {
       await transaction.execAsync(MIGRATION_2);
+      await transaction.runAsync(
+        'UPDATE metadata SET value = ? WHERE key = ?',
+        ['2', 'schema_version'],
+      );
+    });
+    currentVersion = 2;
+  }
+
+  if (currentVersion < 3) {
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      await transaction.execAsync(MIGRATION_3);
       await transaction.runAsync(
         'UPDATE metadata SET value = ? WHERE key = ?',
         [String(SCHEMA_VERSION), 'schema_version'],

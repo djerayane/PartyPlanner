@@ -12,7 +12,8 @@ import { exportBackup, restoreBackup, type RestoreSummary } from './format';
 
 const DEFAULT_DEBOUNCE_MS = 5_000;
 const RECOVERY_FILE_LIMIT = 5;
-const CLAIM_LEASE_MS = 10 * 60 * 1_000;
+const DEFAULT_CLAIM_LEASE_MS = 10 * 60 * 1_000;
+const DEFAULT_HEARTBEAT_MS = 60 * 1_000;
 
 export type BackupServiceState = 'disabled' | 'up_to_date' | 'pending' | 'failed';
 
@@ -28,6 +29,8 @@ interface BackupServiceOptions {
   now?: () => string;
   debounceMs?: number;
   ownerId?: string;
+  leaseMs?: number;
+  heartbeatMs?: number;
   initialStatus?: BackupServiceStatus;
   onStatusChange?: (status: BackupServiceStatus) => void;
   onSettingsChange?: (settings: Awaited<ReturnType<PartyPlannerRepository['getSettings']>>) => void;
@@ -36,6 +39,15 @@ interface BackupServiceOptions {
 function recoveryFileName(createdAt: string): string {
   const timestamp = createdAt.replace(/[-:.]/g, '');
   return `partyplanner-recovery-${timestamp}.json`;
+}
+
+function latestFileName(generation: number): string {
+  return `partyplanner-latest-${String(generation).padStart(20, '0')}.json`;
+}
+
+function latestGeneration(name: string): number {
+  const match = /^partyplanner-latest-(\d+)\.json$/.exec(name);
+  return match ? Number(match[1]) : -1;
 }
 
 function shouldSchedule(method: keyof PartyPlannerRepository, args: unknown[], result: unknown): boolean {
@@ -79,14 +91,9 @@ export function createBackupAwareRepository(
         const result = await Reflect.apply(value, target, args);
         if (shouldSchedule(property as keyof PartyPlannerRepository, args, result)) {
           try {
-            await repository.markBackupPending();
             schedule(true);
           } catch {
-            try {
-              schedule();
-            } catch {
-              // A local mutation is complete before backup orchestration begins.
-            }
+            // The committed repository mutation already persisted its pending generation.
           }
         }
         return result;
@@ -101,6 +108,8 @@ export class BackupService {
   private readonly now: () => string;
   private readonly debounceMs: number;
   private readonly ownerId: string;
+  private readonly leaseMs: number;
+  private readonly heartbeatMs: number;
   private readonly onStatusChange?: (status: BackupServiceStatus) => void;
   private readonly onSettingsChange?: BackupServiceOptions['onSettingsChange'];
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -115,6 +124,8 @@ export class BackupService {
     now = () => new Date().toISOString(),
     debounceMs = DEFAULT_DEBOUNCE_MS,
     ownerId = randomUUID(),
+    leaseMs = DEFAULT_CLAIM_LEASE_MS,
+    heartbeatMs = DEFAULT_HEARTBEAT_MS,
     initialStatus = { state: 'disabled', lastSuccessfulAt: null, errorCode: null },
     onStatusChange,
     onSettingsChange,
@@ -124,6 +135,8 @@ export class BackupService {
     this.now = now;
     this.debounceMs = debounceMs;
     this.ownerId = ownerId;
+    this.leaseMs = leaseMs;
+    this.heartbeatMs = heartbeatMs;
     this.status = { ...initialStatus };
     this.onStatusChange = onStatusChange;
     this.onSettingsChange = onSettingsChange;
@@ -182,21 +195,30 @@ export class BackupService {
     const previousTreeUri = (await this.repository.getSettings()).backupFolderUri;
     const treeUri = await this.destination.chooseTree();
     if (!treeUri) return false;
-    const settings = await this.repository.updateSettings({
-      backupFolderUri: treeUri,
-      backupStatus: 'pending',
-    });
-    this.onSettingsChange?.(settings);
-    if (previousTreeUri && previousTreeUri !== treeUri) {
-      await this.destination.releaseTree(previousTreeUri);
+    let settings: Awaited<ReturnType<PartyPlannerRepository['getSettings']>>;
+    try {
+      settings = await this.repository.updateSettings({
+        backupFolderUri: treeUri,
+        backupStatus: 'pending',
+      });
+    } catch (error) {
+      if (treeUri !== previousTreeUri) {
+        try {
+          await this.destination.releaseTree(treeUri);
+        } catch {
+          // Persisted grant inventory lets the next reconciliation retry cleanup.
+        }
+      }
+      throw error;
     }
+    this.onSettingsChange?.(settings);
+    await this.reconcilePersistedGrants();
     this.publish({ ...this.status, state: 'pending', errorCode: null });
     this.schedule();
     return true;
   }
 
   async disableFolder(): Promise<void> {
-    const previousTreeUri = (await this.repository.getSettings()).backupFolderUri;
     const settings = await this.repository.updateSettings({
       backupFolderUri: null,
       backupStatus: 'disabled',
@@ -207,7 +229,25 @@ export class BackupService {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (previousTreeUri) await this.destination.releaseTree(previousTreeUri);
+    await this.reconcilePersistedGrants();
+  }
+
+  async reconcilePersistedGrants(): Promise<void> {
+    const currentTreeUri = (await this.repository.getSettings()).backupFolderUri;
+    let persistedTreeUris: string[];
+    try {
+      persistedTreeUris = await this.destination.listPersistedTreeUris();
+    } catch {
+      return;
+    }
+    for (const treeUri of persistedTreeUris) {
+      if (treeUri === currentTreeUri) continue;
+      try {
+        await this.destination.releaseTree(treeUri);
+      } catch {
+        // The native persisted grant list remains the durable retry inventory.
+      }
+    }
   }
 
   async restore(): Promise<RestoreSummary | null> {
@@ -215,7 +255,7 @@ export class BackupService {
     if (!file) return null;
     const content = await this.destination.readFile(file.uri);
     const summary = await restoreBackup(this.repository, content);
-    this.schedule();
+    this.schedule(true);
     return summary;
   }
 
@@ -240,14 +280,16 @@ export class BackupService {
       if (current.backupFolderUri && current.backupStatus === 'pending') this.armTimerIfNeeded();
       return;
     }
+    const heartbeat = this.startLeaseHeartbeat(claim.generation);
+    let latestWriteStarted = false;
     try {
       if (!await this.destination.hasAccess(claim.treeUri)) {
         throw destinationError('PERMISSION_REVOKED', 'Accès au dossier retiré.');
       }
       const createdAt = this.now();
       const content = await exportBackup(this.repository, createdAt);
-      if (!await this.renewClaim(claim.generation)) {
-        await this.finishStaleClaim(claim.generation);
+      if (!await this.claimIsCurrent(claim.generation, heartbeat)) {
+        await this.finishStaleClaim(claim.generation, false);
         return;
       }
       await this.destination.writeAtomic(
@@ -255,11 +297,32 @@ export class BackupService {
         recoveryFileName(createdAt),
         content,
       );
-      if (!await this.renewClaim(claim.generation)) {
-        await this.finishStaleClaim(claim.generation);
+      if (!await this.claimIsCurrent(claim.generation, heartbeat)) {
+        await this.finishStaleClaim(claim.generation, false);
         return;
       }
-      await this.destination.writeAtomic(claim.treeUri, 'partyplanner-latest.json', content);
+      latestWriteStarted = true;
+      await this.destination.writeAtomic(
+        claim.treeUri,
+        latestFileName(claim.generation),
+        content,
+      );
+      if (!await this.claimIsCurrent(claim.generation, heartbeat)) {
+        await this.finishStaleClaim(claim.generation, true);
+        return;
+      }
+      const latestFiles = await this.destination.listLatestFiles(claim.treeUri);
+      const obsoleteLatest = latestFiles
+        .slice()
+        .sort((left, right) => (
+          latestGeneration(right.name) - latestGeneration(left.name)
+          || right.modifiedAt - left.modifiedAt
+          || right.name.localeCompare(left.name)
+        ))
+        .slice(1);
+      for (const file of obsoleteLatest) {
+        await this.destination.deleteFile(claim.treeUri, file.uri);
+      }
       const recoveryFiles = await this.destination.listRecoveryFiles(claim.treeUri);
       const oldest = recoveryFiles
         .slice()
@@ -280,12 +343,18 @@ export class BackupService {
       if (completion === 'up_to_date') {
         this.publish({ state: 'up_to_date', lastSuccessfulAt: createdAt, errorCode: null });
       } else {
+        if (completion === 'lost' && latestWriteStarted) {
+          await this.persistPendingAfterLostOwnership(claim.generation);
+        }
         this.publish({ ...this.status, state: 'pending', errorCode: null });
         this.armTimerIfNeeded();
       }
     } catch (error) {
       const errorCode = destinationErrorCode(error);
       const failure = await this.repository.failBackupWrite(this.ownerId, claim.generation);
+      if (failure === 'lost' && latestWriteStarted) {
+        await this.persistPendingAfterLostOwnership(claim.generation);
+      }
       this.onSettingsChange?.(await this.repository.getSettings());
       if (failure === 'pending' || failure === 'lost') {
         this.publish({ ...this.status, state: 'pending', errorCode: null });
@@ -293,6 +362,8 @@ export class BackupService {
       } else {
         this.publish({ ...this.status, state: 'failed', errorCode });
       }
+    } finally {
+      await heartbeat.stop();
     }
   }
 
@@ -313,7 +384,7 @@ export class BackupService {
   }
 
   private leaseExpiresAt(now: string): string {
-    return new Date(new Date(now).getTime() + CLAIM_LEASE_MS).toISOString();
+    return new Date(new Date(now).getTime() + this.leaseMs).toISOString();
   }
 
   private async renewClaim(generation: number): Promise<boolean> {
@@ -326,11 +397,58 @@ export class BackupService {
     );
   }
 
-  private async finishStaleClaim(generation: number): Promise<void> {
-    await this.repository.completeBackupWrite(this.ownerId, generation, this.now());
+  private async claimIsCurrent(
+    generation: number,
+    heartbeat: { hasLostOwnership(): boolean },
+  ): Promise<boolean> {
+    if (heartbeat.hasLostOwnership()) return false;
+    return this.renewClaim(generation);
+  }
+
+  private async finishStaleClaim(
+    generation: number,
+    latestWriteStarted: boolean,
+  ): Promise<void> {
+    if (latestWriteStarted) {
+      await this.persistPendingAfterLostOwnership(generation);
+    } else {
+      await this.repository.completeBackupWrite(this.ownerId, generation, this.now());
+    }
     this.onSettingsChange?.(await this.repository.getSettings());
     this.publish({ ...this.status, state: 'pending', errorCode: null });
     this.armTimerIfNeeded();
+  }
+
+  private async persistPendingAfterLostOwnership(generation: number): Promise<void> {
+    await this.repository.markBackupPending();
+    await this.repository.failBackupWrite(this.ownerId, generation);
+  }
+
+  private startLeaseHeartbeat(generation: number): {
+    hasLostOwnership(): boolean;
+    stop(): Promise<void>;
+  } {
+    let lostOwnership = false;
+    let stopped = false;
+    let renewal = Promise.resolve();
+    const timer = setInterval(() => {
+      renewal = renewal.then(async () => {
+        if (stopped || lostOwnership) return;
+        try {
+          if (!await this.renewClaim(generation)) lostOwnership = true;
+        } catch {
+          lostOwnership = true;
+        }
+      });
+    }, this.heartbeatMs);
+    return {
+      hasLostOwnership: () => lostOwnership,
+      stop: async () => {
+        stopped = true;
+        clearInterval(timer);
+        await renewal;
+      },
+    };
   }
 
   private queuePersistence(task: () => Promise<void>): Promise<void> {

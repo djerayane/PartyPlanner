@@ -66,6 +66,7 @@ export class TestRepository implements PartyPlannerRepository {
   async createEvent(input: CreateEventInput): Promise<EventRecord> {
     if (this.createEventError) throw this.createEventError;
     this.events.push(input);
+    this.recordUserMutation();
     return input;
   }
 
@@ -81,6 +82,7 @@ export class TestRepository implements PartyPlannerRepository {
   async createRegistration(input: CreateRegistrationInput): Promise<RegistrationRecord> {
     const registration = { ...input, entryNumber: this.registrations.length + 1 };
     this.registrations.push(registration);
+    this.recordUserMutation();
     return registration;
   }
 
@@ -89,6 +91,7 @@ export class TestRepository implements PartyPlannerRepository {
     if (index < 0) throw notFound;
     const registration = { ...this.registrations[index], ...input };
     this.registrations[index] = registration;
+    this.recordUserMutation();
     return registration;
   }
 
@@ -96,6 +99,7 @@ export class TestRepository implements PartyPlannerRepository {
     const index = this.registrations.findIndex((registration) => registration.id === id);
     if (index < 0) throw notFound;
     this.registrations.splice(index, 1);
+    this.recordUserMutation();
   }
 
   async listRegistrations(eventId: string): Promise<RegistrationRecord[]> {
@@ -124,12 +128,16 @@ export class TestRepository implements PartyPlannerRepository {
     const existing = await this.getAttendance(input.registrationId);
     if (existing) return { attendance: existing, inserted: false };
     this.attendance.push(input);
+    this.recordUserMutation();
     return { attendance: input, inserted: true };
   }
 
   async clearAttendance(registrationId: string): Promise<void> {
     const index = this.attendance.findIndex((entry) => entry.registrationId === registrationId);
-    if (index >= 0) this.attendance.splice(index, 1);
+    if (index >= 0) {
+      this.attendance.splice(index, 1);
+      this.recordUserMutation();
+    }
   }
 
   async upsertBlocks(inputs: UpsertBlockInput[]): Promise<BlockedPhoneRecord[]> {
@@ -138,6 +146,7 @@ export class TestRepository implements PartyPlannerRepository {
       if (index >= 0) this.blocks[index] = input;
       else this.blocks.push(input);
     }
+    if (inputs.length > 0) this.recordUserMutation();
     return inputs;
   }
 
@@ -178,6 +187,7 @@ export class TestRepository implements PartyPlannerRepository {
     };
     this.blocks.splice(0, this.blocks.length, ...nextBlocks);
     this.events[eventIndex] = event;
+    this.recordUserMutation();
     return { kind: 'closed' as const, event, blocks: incomingBlocks };
   }
 
@@ -193,6 +203,7 @@ export class TestRepository implements PartyPlannerRepository {
     if (index < 0) throw notFound;
     const updated = { ...this.blocks[index], explanation };
     this.blocks[index] = updated;
+    this.recordUserMutation();
     return updated;
   }
 
@@ -200,6 +211,7 @@ export class TestRepository implements PartyPlannerRepository {
     const index = this.blocks.findIndex((block) => block.phoneE164 === phoneE164);
     if (index < 0) throw notFound;
     this.blocks.splice(index, 1);
+    this.recordUserMutation();
   }
 
   async exportBackupData(): Promise<BackupDataV1> {
@@ -261,6 +273,7 @@ export class TestRepository implements PartyPlannerRepository {
       ...data.blockedPhones.map((block) => ({ ...block })),
     );
     this.settings = { ...this.settings, ...data.settings };
+    this.recordUserMutation();
     return {
       events: data.events.length,
       registrations: data.registrations.length,
@@ -357,7 +370,20 @@ export class TestRepository implements PartyPlannerRepository {
 
   async updateSettings(input: UpdateSettingsInput): Promise<AppSettings> {
     this.settings = { ...this.settings, ...input };
+    if ([
+      'defaultCountry',
+      'contactLookupEnabled',
+      'invitationMessageTemplate',
+      'blockExplanationMessageTemplate',
+    ].some((key) => key in input)) this.recordUserMutation();
     return this.settings;
+  }
+
+  private recordUserMutation(): void {
+    this.backupGeneration += 1;
+    if (this.settings.backupFolderUri) {
+      this.settings = { ...this.settings, backupStatus: 'pending' };
+    }
   }
 }
 

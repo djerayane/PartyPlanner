@@ -82,6 +82,7 @@ internal class AtomicDocumentReplacer {
 
   private fun throwFailure(failures: List<String>, providerError: Throwable?): Nothing {
     val message = failures.joinToString("; ")
+    if (providerError is SecurityException) throw providerError
     if (providerError != null) throw DocumentProviderOperationException(message, providerError)
     throw DocumentReplacementException(message)
   }

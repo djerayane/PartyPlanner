@@ -22,13 +22,24 @@ class FakeDestination implements BackupDestination {
   restoreContent = '';
   writes: { treeUri: string; fileName: string; content: string }[] = [];
   recoveryFiles: RecoveryFile[] = [];
+  latestFiles: (RecoveryFile & { content: string })[] = [];
   deletedUris: string[] = [];
   writeError: unknown = null;
   writeGate: Promise<void> | null = null;
+  writeGatePrefix: string | null = null;
   releasedTrees: string[] = [];
+  persistedTreeUris: string[] = ['content://drive/folder'];
+  releaseFailures = new Set<string>();
 
   async chooseTree(): Promise<string | null> {
+    if (this.treeUri && !this.persistedTreeUris.includes(this.treeUri)) {
+      this.persistedTreeUris.push(this.treeUri);
+    }
     return this.treeUri;
+  }
+
+  async listPersistedTreeUris(): Promise<string[]> {
+    return [...this.persistedTreeUris];
   }
 
   async hasAccess(): Promise<boolean> {
@@ -37,21 +48,31 @@ class FakeDestination implements BackupDestination {
 
   async writeAtomic(treeUri: string, fileName: string, content: string): Promise<void> {
     if (this.writeError) throw this.writeError;
-    if (this.writeGate) {
+    if (this.writeGate && (!this.writeGatePrefix || fileName.startsWith(this.writeGatePrefix))) {
       const gate = this.writeGate;
       this.writeGate = null;
       await gate;
     }
     this.writes.push({ treeUri, fileName, content });
+    if (fileName.startsWith('partyplanner-latest-')) {
+      const uri = `${treeUri}/${fileName}`;
+      this.latestFiles = this.latestFiles.filter((file) => file.uri !== uri);
+      this.latestFiles.push({ uri, name: fileName, modifiedAt: Date.now(), content });
+    }
   }
 
   async listRecoveryFiles(): Promise<RecoveryFile[]> {
     return [...this.recoveryFiles];
   }
 
+  async listLatestFiles(): Promise<RecoveryFile[]> {
+    return this.latestFiles.map(({ content: _content, ...file }) => file);
+  }
+
   async deleteFile(_treeUri: string, fileUri: string): Promise<void> {
     this.deletedUris.push(fileUri);
     this.recoveryFiles = this.recoveryFiles.filter((file) => file.uri !== fileUri);
+    this.latestFiles = this.latestFiles.filter((file) => file.uri !== fileUri);
   }
 
   async readFile(): Promise<string> {
@@ -63,7 +84,17 @@ class FakeDestination implements BackupDestination {
   }
 
   async releaseTree(treeUri: string): Promise<void> {
+    if (this.releaseFailures.has(treeUri)) {
+      throw { code: 'PROVIDER_UNAVAILABLE', message: 'release unavailable' };
+    }
     this.releasedTrees.push(treeUri);
+    this.persistedTreeUris = this.persistedTreeUris.filter((uri) => uri !== treeUri);
+  }
+
+  logicalLatestContent(): string | null {
+    return this.latestFiles
+      .slice()
+      .sort((left, right) => right.name.localeCompare(left.name))[0]?.content ?? null;
   }
 }
 
@@ -105,7 +136,7 @@ describe('BackupService', () => {
     expect(destination.writes).toHaveLength(2);
     expect(destination.writes.map((write) => write.fileName)).toEqual([
       'partyplanner-recovery-20260818T100000000Z.json',
-      'partyplanner-latest.json',
+      'partyplanner-latest-00000000000000000002.json',
     ]);
   });
 
@@ -118,7 +149,7 @@ describe('BackupService', () => {
       destination,
       initialStatus: { state: 'up_to_date', lastSuccessfulAt: null, errorCode: null },
     });
-    const wrapped = createBackupAwareRepository(repository, () => service.schedule());
+    const wrapped = createBackupAwareRepository(repository, () => service.schedule(true));
 
     await expect(wrapped.createEvent(makeEvent({ id: 'event-2' }))).resolves.toMatchObject({
       id: 'event-2',
@@ -165,6 +196,60 @@ describe('BackupService', () => {
 
     expect(repository.settings.backupFolderUri).toBe('content://drive/new-folder');
     expect(destination.releasedTrees).toEqual(['content://drive/folder']);
+  });
+
+  test('releases a newly granted tree when persisting it fails', async () => {
+    class FailingFolderRepository extends TestRepository {
+      override async updateSettings(input: UpdateSettingsInput) {
+        if (input.backupFolderUri === 'content://drive/new-folder') {
+          throw new Error('database unavailable');
+        }
+        return super.updateSettings(input);
+      }
+    }
+    const repository = new FailingFolderRepository({
+      events: [makeEvent()],
+      settings: {
+        ...completedSettings,
+        backupFolderUri: 'content://drive/folder',
+        backupStatus: 'up_to_date',
+      },
+    });
+    const destination = new FakeDestination();
+    destination.treeUri = 'content://drive/new-folder';
+    const service = new BackupService({
+      repository,
+      destination,
+      initialStatus: { state: 'up_to_date', lastSuccessfulAt: null, errorCode: null },
+    });
+
+    await expect(service.chooseFolder()).rejects.toThrow('database unavailable');
+
+    expect(repository.settings.backupFolderUri).toBe('content://drive/folder');
+    expect(destination.releasedTrees).toEqual(['content://drive/new-folder']);
+  });
+
+  test('reconciles stale persisted grants after a crash and retries release failures', async () => {
+    const repository = enabledRepository();
+    const destination = new FakeDestination();
+    destination.persistedTreeUris = [
+      'content://drive/folder',
+      'content://drive/abandoned-folder',
+    ];
+    destination.releaseFailures.add('content://drive/abandoned-folder');
+    const service = new BackupService({
+      repository,
+      destination,
+      initialStatus: { state: 'up_to_date', lastSuccessfulAt: null, errorCode: null },
+    });
+
+    await service.reconcilePersistedGrants();
+    expect(destination.persistedTreeUris).toContain('content://drive/abandoned-folder');
+
+    destination.releaseFailures.clear();
+    await service.reconcilePersistedGrants();
+    expect(destination.persistedTreeUris).toEqual(['content://drive/folder']);
+    expect(destination.releasedTrees).toEqual(['content://drive/abandoned-folder']);
   });
 
   test('preserves provider unavailable as the structured failure classification', async () => {
@@ -240,7 +325,7 @@ describe('BackupService', () => {
     await jest.advanceTimersByTimeAsync(5_000);
     expect(destination.writes).toHaveLength(3);
     expect(destination.writes.filter((write) => (
-      write.fileName === 'partyplanner-latest.json'
+      write.fileName.startsWith('partyplanner-latest-')
     ))).toHaveLength(1);
     expect(service.getStatus().state).toBe('up_to_date');
   });
@@ -327,10 +412,106 @@ describe('BackupService', () => {
     await newService.flush();
 
     const latestWrites = destination.writes.filter(
-      (write) => write.fileName === 'partyplanner-latest.json',
+      (write) => write.fileName.startsWith('partyplanner-latest-'),
     );
     expect(latestWrites).toHaveLength(1);
     expect(latestWrites[0].content).toContain('event-new');
+    expect(repository.settings.backupStatus).toBe('up_to_date');
+  });
+
+  test('keeps logical latest fresh and marks pending after lease takeover during canonical write', async () => {
+    jest.setSystemTime(new Date('2026-08-18T10:00:00.000Z'));
+    const repository = enabledRepository();
+    const destination = new FakeDestination();
+    let releaseOldLatest: (() => void) | undefined;
+    destination.writeGatePrefix = 'partyplanner-latest-';
+    destination.writeGate = new Promise<void>((resolve) => {
+      releaseOldLatest = resolve;
+    });
+    const clock = () => new Date(Date.now()).toISOString();
+    const oldService = new BackupService({
+      repository,
+      destination,
+      now: clock,
+      ownerId: 'expired-owner',
+      leaseMs: 100,
+      heartbeatMs: 1_000,
+      initialStatus: { state: 'pending', lastSuccessfulAt: null, errorCode: null },
+    });
+    const newService = new BackupService({
+      repository,
+      destination,
+      now: clock,
+      ownerId: 'takeover-owner',
+      leaseMs: 100,
+      heartbeatMs: 20,
+      initialStatus: { state: 'pending', lastSuccessfulAt: null, errorCode: null },
+    });
+    const wrapped = createBackupAwareRepository(repository, () => newService.schedule(true));
+
+    const oldFlush = oldService.flush();
+    for (let index = 0; index < 30 && destination.writeGate !== null; index += 1) {
+      await Promise.resolve();
+    }
+    expect(destination.writeGate).toBeNull();
+
+    await wrapped.createEvent(makeEvent({ id: 'event-after-takeover', name: 'Version récente' }));
+    await jest.advanceTimersByTimeAsync(101);
+    await newService.flush();
+    releaseOldLatest?.();
+    await oldFlush;
+
+    expect(destination.logicalLatestContent()).toContain('event-after-takeover');
+    expect(repository.settings.backupStatus).toBe('pending');
+
+    await newService.flush();
+    expect(destination.logicalLatestContent()).toContain('event-after-takeover');
+    expect(destination.latestFiles).toHaveLength(1);
+    expect(repository.settings.backupStatus).toBe('up_to_date');
+  });
+
+  test('renews the write claim while a native canonical write is pending', async () => {
+    jest.setSystemTime(new Date('2026-08-18T10:00:00.000Z'));
+    const repository = enabledRepository();
+    const destination = new FakeDestination();
+    let releaseLatest: (() => void) | undefined;
+    destination.writeGatePrefix = 'partyplanner-latest-';
+    destination.writeGate = new Promise<void>((resolve) => {
+      releaseLatest = resolve;
+    });
+    const clock = () => new Date(Date.now()).toISOString();
+    const writer = new BackupService({
+      repository,
+      destination,
+      now: clock,
+      ownerId: 'heartbeat-owner',
+      leaseMs: 100,
+      heartbeatMs: 20,
+      initialStatus: { state: 'pending', lastSuccessfulAt: null, errorCode: null },
+    });
+    const contender = new BackupService({
+      repository,
+      destination,
+      now: clock,
+      ownerId: 'contender-owner',
+      leaseMs: 100,
+      heartbeatMs: 20,
+      initialStatus: { state: 'pending', lastSuccessfulAt: null, errorCode: null },
+    });
+
+    const writerFlush = writer.flush();
+    for (let index = 0; index < 30 && destination.writeGate !== null; index += 1) {
+      await Promise.resolve();
+    }
+    await jest.advanceTimersByTimeAsync(150);
+    await contender.flush();
+
+    expect(destination.writes.filter((write) => (
+      write.fileName.startsWith('partyplanner-latest-')
+    ))).toHaveLength(0);
+
+    releaseLatest?.();
+    await writerFlush;
     expect(repository.settings.backupStatus).toBe('up_to_date');
   });
 
@@ -343,5 +524,17 @@ describe('BackupService', () => {
     await wrapped.restoreBackupData(data);
 
     expect(schedule).toHaveBeenCalledTimes(1);
+  });
+
+  test('backup aware repository only arms debounce after the repository commits its marker', async () => {
+    const repository = enabledRepository();
+    const marker = jest.spyOn(repository, 'markBackupPending');
+    const schedule = jest.fn();
+    const wrapped = createBackupAwareRepository(repository, schedule);
+
+    await wrapped.createEvent(makeEvent({ id: 'event-atomic-marker' }));
+
+    expect(schedule).toHaveBeenCalledTimes(1);
+    expect(marker).not.toHaveBeenCalled();
   });
 });
