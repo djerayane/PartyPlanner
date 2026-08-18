@@ -61,7 +61,6 @@ class PartyPlannerDocumentTreeModule : Module() {
           addCategory(Intent.CATEGORY_OPENABLE)
           type = "application/json"
           addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         activity.startActivityForResult(intent, RESTORE_REQUEST_CODE)
       } catch (error: Exception) {
@@ -75,6 +74,19 @@ class PartyPlannerDocumentTreeModule : Module() {
         promise.resolve(hasTreeAccess(parseTreeUri(treeUri)))
       } catch (error: IllegalArgumentException) {
         reject(promise, INVALID_URI, "Le dossier sélectionné est invalide.", error)
+      } catch (error: Exception) {
+        reject(promise, PROVIDER_UNAVAILABLE, "Impossible de vérifier l’autorisation du dossier.", error)
+      }
+    }
+
+    AsyncFunction("releasePersistableUriPermission") { treeUri: String, promise: Promise ->
+      try {
+        releaseTree(parseTreeUri(treeUri))
+        promise.resolve()
+      } catch (error: IllegalArgumentException) {
+        reject(promise, INVALID_URI, "Le dossier sélectionné est invalide.", error)
+      } catch (error: Exception) {
+        reject(promise, PROVIDER_UNAVAILABLE, "Impossible de libérer l’autorisation du dossier.", error)
       }
     }
 
@@ -82,14 +94,18 @@ class PartyPlannerDocumentTreeModule : Module() {
       try {
         writeAtomic(parseTreeUri(treeUri), validateFileName(fileName), content)
         promise.resolve()
+      } catch (error: DocumentProviderOperationException) {
+        reject(promise, PROVIDER_UNAVAILABLE, error.message ?: "Le fournisseur de documents est indisponible.", error)
+      } catch (error: DocumentReplacementException) {
+        reject(promise, WRITE_FAILED, error.message ?: "Impossible de remplacer la sauvegarde.", error)
       } catch (error: SecurityException) {
-        reject(promise, PERMISSION_REVOKED, "L’accès au dossier sélectionné a été retiré.", error)
+        rejectTreeSecurity(promise, treeUri, error)
       } catch (error: IllegalArgumentException) {
         reject(promise, INVALID_URI, "Le dossier sélectionné est invalide.", error)
       } catch (error: FileNotFoundException) {
         reject(promise, PROVIDER_UNAVAILABLE, "Le fournisseur de documents est indisponible.", error)
       } catch (error: Exception) {
-        reject(promise, WRITE_FAILED, "Impossible d’écrire la sauvegarde.", error)
+        reject(promise, PROVIDER_UNAVAILABLE, "Le fournisseur de documents est indisponible.", error)
       }
     }
 
@@ -107,7 +123,7 @@ class PartyPlannerDocumentTreeModule : Module() {
           }
         promise.resolve(files)
       } catch (error: SecurityException) {
-        reject(promise, PERMISSION_REVOKED, "L’accès au dossier sélectionné a été retiré.", error)
+        rejectTreeSecurity(promise, treeUri, error)
       } catch (error: IllegalArgumentException) {
         reject(promise, INVALID_URI, "Le dossier sélectionné est invalide.", error)
       } catch (error: Exception) {
@@ -121,14 +137,16 @@ class PartyPlannerDocumentTreeModule : Module() {
         val file = requireTree(parseTreeUri(treeUri)).listFiles()
           .firstOrNull { it.uri == requested }
           ?: throw IllegalArgumentException("Document outside selected tree")
-        if (!file.delete()) throw IllegalStateException("Provider refused deletion")
+        if (!file.delete()) throw DocumentReplacementException("Le fournisseur a refusé la suppression.")
         promise.resolve()
+      } catch (error: DocumentReplacementException) {
+        reject(promise, WRITE_FAILED, "Impossible de supprimer une ancienne sauvegarde.", error)
       } catch (error: SecurityException) {
-        reject(promise, PERMISSION_REVOKED, "L’accès au dossier sélectionné a été retiré.", error)
+        rejectTreeSecurity(promise, treeUri, error)
       } catch (error: IllegalArgumentException) {
         reject(promise, INVALID_URI, "Le fichier de sauvegarde est invalide.", error)
       } catch (error: Exception) {
-        reject(promise, WRITE_FAILED, "Impossible de supprimer une ancienne sauvegarde.", error)
+        reject(promise, PROVIDER_UNAVAILABLE, "Le fournisseur de documents est indisponible.", error)
       }
     }
 
@@ -211,12 +229,6 @@ class PartyPlannerDocumentTreeModule : Module() {
     try {
       val uri = data?.data ?: throw IllegalArgumentException("Missing document URI")
       parseDocumentUri(uri.toString())
-      val context = appContext.reactContext
-        ?: throw FileNotFoundException("React context unavailable")
-      val grantedFlags = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
-      if (grantedFlags != 0 && data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
-        context.contentResolver.takePersistableUriPermission(uri, grantedFlags)
-      }
       promise.resolve(mapOf(
         "uri" to uri.toString(),
         "name" to displayName(uri),
@@ -251,14 +263,31 @@ class PartyPlannerDocumentTreeModule : Module() {
     return value
   }
 
-  private fun hasTreeAccess(uri: Uri): Boolean = try {
-    val context = appContext.reactContext ?: return false
-    val persisted = context.contentResolver.persistedUriPermissions.any { permission ->
-      permission.uri == uri && permission.isReadPermission && permission.isWritePermission
+  private fun persistedGrants(): List<PersistedGrant> {
+    val context = appContext.reactContext
+      ?: throw FileNotFoundException("React context unavailable")
+    return context.contentResolver.persistedUriPermissions.map { permission ->
+      PersistedGrant(
+        permission.uri.toString(),
+        permission.isReadPermission,
+        permission.isWritePermission,
+      )
     }
-    persisted && DocumentFile.fromTreeUri(context, uri)?.let { it.exists() && it.isDirectory } == true
-  } catch (_: Exception) {
-    false
+  }
+
+  private fun hasTreeAccess(uri: Uri): Boolean =
+    PersistedGrantPolicy.hasExactReadWriteGrant(uri.toString(), persistedGrants())
+
+  private fun releaseTree(uri: Uri) {
+    val context = appContext.reactContext
+      ?: throw FileNotFoundException("React context unavailable")
+    val permission = context.contentResolver.persistedUriPermissions
+      .firstOrNull { it.uri == uri }
+      ?: return
+    var flags = 0
+    if (permission.isReadPermission) flags = flags or Intent.FLAG_GRANT_READ_URI_PERMISSION
+    if (permission.isWritePermission) flags = flags or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    if (flags != 0) context.contentResolver.releasePersistableUriPermission(uri, flags)
   }
 
   private fun requireTree(uri: Uri): DocumentFile {
@@ -273,6 +302,8 @@ class PartyPlannerDocumentTreeModule : Module() {
     val context = appContext.reactContext
       ?: throw FileNotFoundException("React context unavailable")
     val tree = requireTree(treeUri)
+    val replacer = AtomicDocumentReplacer()
+    replacer.cleanupStale(tree.listFiles().map(::DocumentFileHandle))
     val temporaryName = ".partyplanner-${UUID.randomUUID()}.tmp"
     val temporary = tree.createFile(JSON_MIME_TYPE, temporaryName)
       ?: throw FileNotFoundException("Unable to create temporary document")
@@ -281,21 +312,49 @@ class PartyPlannerDocumentTreeModule : Module() {
         stream.write(content.toByteArray(Charsets.UTF_8))
         stream.flush()
       } ?: throw FileNotFoundException("Unable to open temporary document")
-
-      val existing = tree.findFile(fileName)
-      val previousName = ".partyplanner-${UUID.randomUUID()}.previous"
-      if (existing != null && !existing.renameTo(previousName)) {
-        throw IllegalStateException("Provider cannot stage existing document")
-      }
-      if (!temporary.renameTo(fileName)) {
-        existing?.renameTo(fileName)
-        throw IllegalStateException("Provider cannot replace document")
-      }
-      existing?.delete()
     } catch (error: Exception) {
-      temporary.delete()
+      val cleaned = try {
+        temporary.delete()
+      } catch (_: Exception) {
+        false
+      }
+      if (!cleaned) {
+        throw DocumentProviderOperationException(
+          "Écriture interrompue et nettoyage du fichier temporaire refusé.",
+          error,
+        )
+      }
       throw error
     }
+    replacer.install(
+      tree.findFile(fileName)?.let(::DocumentFileHandle),
+      DocumentFileHandle(temporary),
+      fileName,
+    )
+  }
+
+  private fun rejectTreeSecurity(promise: Promise, treeUri: String, error: SecurityException) {
+    val hasGrant = try {
+      hasTreeAccess(parseTreeUri(treeUri))
+    } catch (_: Exception) {
+      true
+    }
+    val code = TreeOperationErrorPolicy.securityFailure(hasGrant)
+    val message = if (code == PERMISSION_REVOKED) {
+      "L’accès au dossier sélectionné a été retiré."
+    } else {
+      "Le fournisseur de documents est indisponible."
+    }
+    reject(promise, code, message, error)
+  }
+
+  private class DocumentFileHandle(private val document: DocumentFile) : ReplaceDocument {
+    override val name: String
+      get() = document.name ?: ""
+
+    override fun renameTo(name: String): Boolean = document.renameTo(name)
+
+    override fun delete(): Boolean = document.delete()
   }
 
   private fun displayName(uri: Uri): String {

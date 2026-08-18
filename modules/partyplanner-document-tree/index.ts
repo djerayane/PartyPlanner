@@ -9,6 +9,7 @@ import {
 
 export interface PartyPlannerDocumentTreeNativeModule {
   chooseTree(): Promise<string | null>;
+  releasePersistableUriPermission(treeUri: string): Promise<void>;
   hasAccess(treeUri: string): Promise<boolean>;
   writeAtomic(treeUri: string, fileName: string, content: string): Promise<void>;
   listRecoveryFiles(treeUri: string): Promise<RecoveryFile[]>;
@@ -35,6 +36,7 @@ export function createDocumentTreeDestination(
   };
   return {
     chooseTree: async () => required().chooseTree(),
+    releaseTree: async (treeUri) => required().releasePersistableUriPermission(treeUri),
     hasAccess: async (treeUri) => required().hasAccess(treeUri),
     writeAtomic: async (treeUri, fileName, content) =>
       required().writeAtomic(treeUri, fileName, content),

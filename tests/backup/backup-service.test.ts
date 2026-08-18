@@ -25,6 +25,7 @@ class FakeDestination implements BackupDestination {
   deletedUris: string[] = [];
   writeError: unknown = null;
   writeGate: Promise<void> | null = null;
+  releasedTrees: string[] = [];
 
   async chooseTree(): Promise<string | null> {
     return this.treeUri;
@@ -59,6 +60,10 @@ class FakeDestination implements BackupDestination {
 
   async chooseRestoreFile(): Promise<RestoreFile | null> {
     return this.restoreFile;
+  }
+
+  async releaseTree(treeUri: string): Promise<void> {
+    this.releasedTrees.push(treeUri);
   }
 }
 
@@ -146,6 +151,43 @@ describe('BackupService', () => {
     ]);
   });
 
+  test('releases the old persisted grant after changing the backup folder', async () => {
+    const repository = enabledRepository();
+    const destination = new FakeDestination();
+    destination.treeUri = 'content://drive/new-folder';
+    const service = new BackupService({
+      repository,
+      destination,
+      initialStatus: { state: 'up_to_date', lastSuccessfulAt: null, errorCode: null },
+    });
+
+    await expect(service.chooseFolder()).resolves.toBe(true);
+
+    expect(repository.settings.backupFolderUri).toBe('content://drive/new-folder');
+    expect(destination.releasedTrees).toEqual(['content://drive/folder']);
+  });
+
+  test('preserves provider unavailable as the structured failure classification', async () => {
+    const repository = enabledRepository();
+    const destination = new FakeDestination();
+    destination.writeError = {
+      code: 'PROVIDER_UNAVAILABLE',
+      message: 'Fournisseur hors ligne',
+    };
+    const service = new BackupService({
+      repository,
+      destination,
+      initialStatus: { state: 'pending', lastSuccessfulAt: null, errorCode: null },
+    });
+
+    await service.flush();
+
+    expect(service.getStatus()).toMatchObject({
+      state: 'failed',
+      errorCode: 'PROVIDER_UNAVAILABLE',
+    });
+  });
+
   test('successful restore is atomic at the repository boundary and schedules a fresh backup', async () => {
     const source = enabledRepository();
     source.events.push(makeEvent({ id: 'restored-event', name: 'Données restaurées' }));
@@ -185,7 +227,10 @@ describe('BackupService', () => {
     });
 
     const firstFlush = service.flush();
-    await Promise.resolve();
+    for (let index = 0; index < 20 && destination.writeGate !== null; index += 1) {
+      await Promise.resolve();
+    }
+    expect(destination.writeGate).toBeNull();
     service.schedule();
     await jest.advanceTimersByTimeAsync(5_000);
     releaseWrite?.();
@@ -193,7 +238,10 @@ describe('BackupService', () => {
     expect(service.getStatus().state).toBe('pending');
 
     await jest.advanceTimersByTimeAsync(5_000);
-    expect(destination.writes).toHaveLength(4);
+    expect(destination.writes).toHaveLength(3);
+    expect(destination.writes.filter((write) => (
+      write.fileName === 'partyplanner-latest.json'
+    ))).toHaveLength(1);
     expect(service.getStatus().state).toBe('up_to_date');
   });
 
@@ -240,5 +288,60 @@ describe('BackupService', () => {
 
     expect(repository.settings.backupStatus).toBe('up_to_date');
     expect(service.getStatus().state).toBe('up_to_date');
+  });
+
+  test('serializes two services so an older export cannot overwrite newer data or clear pending', async () => {
+    const repository = enabledRepository();
+    const destination = new FakeDestination();
+    let releaseOldWrite: (() => void) | undefined;
+    destination.writeGate = new Promise<void>((resolve) => {
+      releaseOldWrite = resolve;
+    });
+    const oldService = new BackupService({
+      repository,
+      destination,
+      ownerId: 'old-service',
+      initialStatus: { state: 'pending', lastSuccessfulAt: null, errorCode: null },
+    });
+    const newService = new BackupService({
+      repository,
+      destination,
+      ownerId: 'new-service',
+      initialStatus: { state: 'pending', lastSuccessfulAt: null, errorCode: null },
+    });
+    const wrapped = createBackupAwareRepository(
+      repository,
+      (pendingAlreadyRecorded) => newService.schedule(pendingAlreadyRecorded),
+    );
+
+    const oldFlush = oldService.flush();
+    for (let index = 0; index < 20 && destination.writeGate !== null; index += 1) {
+      await Promise.resolve();
+    }
+    expect(destination.writeGate).toBeNull();
+
+    await wrapped.createEvent(makeEvent({ id: 'event-new', name: 'Donnée récente' }));
+    await newService.flush();
+    releaseOldWrite?.();
+    await oldFlush;
+    await newService.flush();
+
+    const latestWrites = destination.writes.filter(
+      (write) => write.fileName === 'partyplanner-latest.json',
+    );
+    expect(latestWrites).toHaveLength(1);
+    expect(latestWrites[0].content).toContain('event-new');
+    expect(repository.settings.backupStatus).toBe('up_to_date');
+  });
+
+  test('direct restore through a backup aware repository schedules exactly once', async () => {
+    const repository = enabledRepository();
+    const schedule = jest.fn();
+    const wrapped = createBackupAwareRepository(repository, schedule);
+    const data = await repository.exportBackupData();
+
+    await wrapped.restoreBackupData(data);
+
+    expect(schedule).toHaveBeenCalledTimes(1);
   });
 });

@@ -39,7 +39,7 @@ export const fr = {
     contactsDeferred: 'Recherche de contacts reportée.',
     backupTitle: 'Sauvegarde automatique',
     backupExplanation:
-      'La sauvegarde automatique est facultative. Google Drive est recommandé quand il apparaît dans le sélecteur Android. Le fichier contient des numéros de téléphone. Il est protégé par les autorisations du compte du dossier choisi, pas par un mot de passe PartyPlanner.',
+      'La sauvegarde automatique est facultative. La sauvegarde est non chiffrée. Google Drive est recommandé quand il apparaît dans le sélecteur Android. Le fichier contient des numéros de téléphone. Il est protégé par les autorisations du compte du dossier choisi, pas par un mot de passe PartyPlanner.',
     chooseBackupFolder: 'Choisir un dossier de sauvegarde',
     deferBackup: 'Plus tard pour la sauvegarde',
     backupDeferred: 'Sauvegarde automatique reportée.',
@@ -66,7 +66,7 @@ export const fr = {
   backup: {
     title: 'Sauvegarde et restauration',
     privacy:
-      'Google Drive est recommandé quand il apparaît dans le sélecteur Android. Le fichier de sauvegarde contient des numéros de téléphone. Il est protégé par les autorisations du compte du dossier choisi, pas par un mot de passe PartyPlanner.',
+      'La sauvegarde est non chiffrée. Google Drive est recommandé quand il apparaît dans le sélecteur Android. Le fichier de sauvegarde contient des numéros de téléphone. Il est protégé par les autorisations du compte du dossier choisi, pas par un mot de passe PartyPlanner.',
     automaticTiming:
       'Android choisit le moment des tentatives en arrière plan. Les sauvegardes après une modification restent prioritaires.',
     disabled: 'Sauvegarde désactivée',
@@ -77,6 +77,7 @@ export const fr = {
     lastSuccess: (value: string) => `Dernière réussite : ${value}`,
     chooseFolder: 'Choisir un dossier',
     changeFolder: 'Changer de dossier',
+    disable: 'Désactiver la sauvegarde',
     backupNow: 'Sauvegarder maintenant',
     restore: 'Restaurer',
     retry: 'Réessayer',

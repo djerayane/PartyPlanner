@@ -1,5 +1,6 @@
 import type { UpdateSettingsInput } from '@/domain/types';
 import type { PartyPlannerRepository } from '@/db/repositories';
+import { randomUUID } from 'expo-crypto';
 
 import {
   destinationError,
@@ -11,6 +12,7 @@ import { exportBackup, restoreBackup, type RestoreSummary } from './format';
 
 const DEFAULT_DEBOUNCE_MS = 5_000;
 const RECOVERY_FILE_LIMIT = 5;
+const CLAIM_LEASE_MS = 10 * 60 * 1_000;
 
 export type BackupServiceState = 'disabled' | 'up_to_date' | 'pending' | 'failed';
 
@@ -25,6 +27,7 @@ interface BackupServiceOptions {
   destination: BackupDestination;
   now?: () => string;
   debounceMs?: number;
+  ownerId?: string;
   initialStatus?: BackupServiceStatus;
   onStatusChange?: (status: BackupServiceStatus) => void;
   onSettingsChange?: (settings: Awaited<ReturnType<PartyPlannerRepository['getSettings']>>) => void;
@@ -60,12 +63,13 @@ function shouldSchedule(method: keyof PartyPlannerRepository, args: unknown[], r
     'clearAttendance',
     'updateBlockExplanation',
     'removeBlock',
+    'restoreBackupData',
   ]).has(method);
 }
 
 export function createBackupAwareRepository(
   repository: PartyPlannerRepository,
-  schedule: () => void,
+  schedule: (pendingAlreadyRecorded?: boolean) => void,
 ): PartyPlannerRepository {
   return new Proxy(repository, {
     get(target, property, receiver) {
@@ -75,9 +79,14 @@ export function createBackupAwareRepository(
         const result = await Reflect.apply(value, target, args);
         if (shouldSchedule(property as keyof PartyPlannerRepository, args, result)) {
           try {
-            schedule();
+            await repository.markBackupPending();
+            schedule(true);
           } catch {
-            // A local mutation is complete before backup orchestration begins.
+            try {
+              schedule();
+            } catch {
+              // A local mutation is complete before backup orchestration begins.
+            }
           }
         }
         return result;
@@ -91,12 +100,12 @@ export class BackupService {
   private readonly destination: BackupDestination;
   private readonly now: () => string;
   private readonly debounceMs: number;
+  private readonly ownerId: string;
   private readonly onStatusChange?: (status: BackupServiceStatus) => void;
   private readonly onSettingsChange?: BackupServiceOptions['onSettingsChange'];
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inFlight: Promise<void> | null = null;
   private persistence: Promise<void> = Promise.resolve();
-  private revision = 0;
   private disposed = false;
   private status: BackupServiceStatus;
 
@@ -105,6 +114,7 @@ export class BackupService {
     destination,
     now = () => new Date().toISOString(),
     debounceMs = DEFAULT_DEBOUNCE_MS,
+    ownerId = randomUUID(),
     initialStatus = { state: 'disabled', lastSuccessfulAt: null, errorCode: null },
     onStatusChange,
     onSettingsChange,
@@ -113,6 +123,7 @@ export class BackupService {
     this.destination = destination;
     this.now = now;
     this.debounceMs = debounceMs;
+    this.ownerId = ownerId;
     this.status = { ...initialStatus };
     this.onStatusChange = onStatusChange;
     this.onSettingsChange = onSettingsChange;
@@ -130,11 +141,15 @@ export class BackupService {
     }
   }
 
-  schedule(): void {
+  schedule(pendingAlreadyRecorded = false): void {
     if (this.disposed || this.status.state === 'disabled') return;
-    this.revision += 1;
     this.publish({ ...this.status, state: 'pending', errorCode: null });
-    void this.persist({ backupStatus: 'pending' });
+    if (!pendingAlreadyRecorded) {
+      void this.queuePersistence(async () => {
+        await this.repository.markBackupPending();
+        this.onSettingsChange?.(await this.repository.getSettings());
+      });
+    }
     if (this.timer) clearTimeout(this.timer);
     this.armTimer();
   }
@@ -145,13 +160,9 @@ export class BackupService {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    const startedRevision = this.revision;
-    const operation = this.performFlush(startedRevision).finally(() => {
+    const operation = this.performFlush().finally(() => {
       if (this.inFlight === operation) {
         this.inFlight = null;
-        if (this.revision !== startedRevision && !this.timer && !this.disposed) {
-          this.armTimer();
-        }
       }
     });
     this.inFlight = operation;
@@ -159,13 +170,16 @@ export class BackupService {
   }
 
   async retry(): Promise<void> {
-    this.revision += 1;
     this.publish({ ...this.status, state: 'pending', errorCode: null });
-    await this.persist({ backupStatus: 'pending' });
+    await this.queuePersistence(async () => {
+      await this.repository.markBackupPending();
+      this.onSettingsChange?.(await this.repository.getSettings());
+    });
     await this.flush();
   }
 
   async chooseFolder(): Promise<boolean> {
+    const previousTreeUri = (await this.repository.getSettings()).backupFolderUri;
     const treeUri = await this.destination.chooseTree();
     if (!treeUri) return false;
     const settings = await this.repository.updateSettings({
@@ -173,9 +187,27 @@ export class BackupService {
       backupStatus: 'pending',
     });
     this.onSettingsChange?.(settings);
+    if (previousTreeUri && previousTreeUri !== treeUri) {
+      await this.destination.releaseTree(previousTreeUri);
+    }
     this.publish({ ...this.status, state: 'pending', errorCode: null });
     this.schedule();
     return true;
+  }
+
+  async disableFolder(): Promise<void> {
+    const previousTreeUri = (await this.repository.getSettings()).backupFolderUri;
+    const settings = await this.repository.updateSettings({
+      backupFolderUri: null,
+      backupStatus: 'disabled',
+    });
+    this.onSettingsChange?.(settings);
+    this.publish({ state: 'disabled', lastSuccessfulAt: null, errorCode: null });
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (previousTreeUri) await this.destination.releaseTree(previousTreeUri);
   }
 
   async restore(): Promise<RestoreSummary | null> {
@@ -187,25 +219,48 @@ export class BackupService {
     return summary;
   }
 
-  private async performFlush(startedRevision: number): Promise<void> {
+  private async performFlush(): Promise<void> {
+    await this.persistence;
     const settings = await this.repository.getSettings();
     const treeUri = settings.backupFolderUri;
     if (!treeUri) {
       this.publish({ state: 'disabled', lastSuccessfulAt: null, errorCode: null });
-      await this.persist({ backupStatus: 'disabled' });
       return;
     }
 
     this.publish({ ...this.status, state: 'pending', errorCode: null });
+    const claimedAt = this.now();
+    const claim = await this.repository.claimBackupWrite(
+      this.ownerId,
+      claimedAt,
+      this.leaseExpiresAt(claimedAt),
+    );
+    if (!claim) {
+      const current = await this.repository.getSettings();
+      if (current.backupFolderUri && current.backupStatus === 'pending') this.armTimerIfNeeded();
+      return;
+    }
     try {
-      if (!await this.destination.hasAccess(treeUri)) {
+      if (!await this.destination.hasAccess(claim.treeUri)) {
         throw destinationError('PERMISSION_REVOKED', 'Accès au dossier retiré.');
       }
       const createdAt = this.now();
       const content = await exportBackup(this.repository, createdAt);
-      await this.destination.writeAtomic(treeUri, recoveryFileName(createdAt), content);
-      await this.destination.writeAtomic(treeUri, 'partyplanner-latest.json', content);
-      const recoveryFiles = await this.destination.listRecoveryFiles(treeUri);
+      if (!await this.renewClaim(claim.generation)) {
+        await this.finishStaleClaim(claim.generation);
+        return;
+      }
+      await this.destination.writeAtomic(
+        claim.treeUri,
+        recoveryFileName(createdAt),
+        content,
+      );
+      if (!await this.renewClaim(claim.generation)) {
+        await this.finishStaleClaim(claim.generation);
+        return;
+      }
+      await this.destination.writeAtomic(claim.treeUri, 'partyplanner-latest.json', content);
+      const recoveryFiles = await this.destination.listRecoveryFiles(claim.treeUri);
       const oldest = recoveryFiles
         .slice()
         .sort((left, right) => (
@@ -213,23 +268,31 @@ export class BackupService {
         ))
         .slice(RECOVERY_FILE_LIMIT);
       for (const file of oldest) {
-        await this.destination.deleteFile(treeUri, file.uri);
+        await this.destination.deleteFile(claim.treeUri, file.uri);
       }
 
-      if (startedRevision === this.revision) {
+      const completion = await this.repository.completeBackupWrite(
+        this.ownerId,
+        claim.generation,
+        createdAt,
+      );
+      this.onSettingsChange?.(await this.repository.getSettings());
+      if (completion === 'up_to_date') {
         this.publish({ state: 'up_to_date', lastSuccessfulAt: createdAt, errorCode: null });
-        await this.persist({
-          backupStatus: 'up_to_date',
-          lastSuccessfulBackupAt: createdAt,
-        });
       } else {
         this.publish({ ...this.status, state: 'pending', errorCode: null });
-        await this.persist({ backupStatus: 'pending' });
+        this.armTimerIfNeeded();
       }
     } catch (error) {
       const errorCode = destinationErrorCode(error);
-      this.publish({ ...this.status, state: 'failed', errorCode });
-      await this.persist({ backupStatus: 'failed' });
+      const failure = await this.repository.failBackupWrite(this.ownerId, claim.generation);
+      this.onSettingsChange?.(await this.repository.getSettings());
+      if (failure === 'pending' || failure === 'lost') {
+        this.publish({ ...this.status, state: 'pending', errorCode: null });
+        this.armTimerIfNeeded();
+      } else {
+        this.publish({ ...this.status, state: 'failed', errorCode });
+      }
     }
   }
 
@@ -245,12 +308,34 @@ export class BackupService {
     }, this.debounceMs);
   }
 
-  private persist(input: UpdateSettingsInput): Promise<void> {
+  private armTimerIfNeeded(): void {
+    if (!this.timer && !this.disposed) this.armTimer();
+  }
+
+  private leaseExpiresAt(now: string): string {
+    return new Date(new Date(now).getTime() + CLAIM_LEASE_MS).toISOString();
+  }
+
+  private async renewClaim(generation: number): Promise<boolean> {
+    const now = this.now();
+    return this.repository.renewBackupWrite(
+      this.ownerId,
+      generation,
+      now,
+      this.leaseExpiresAt(now),
+    );
+  }
+
+  private async finishStaleClaim(generation: number): Promise<void> {
+    await this.repository.completeBackupWrite(this.ownerId, generation, this.now());
+    this.onSettingsChange?.(await this.repository.getSettings());
+    this.publish({ ...this.status, state: 'pending', errorCode: null });
+    this.armTimerIfNeeded();
+  }
+
+  private queuePersistence(task: () => Promise<void>): Promise<void> {
     const operation = this.persistence
-      .then(async () => {
-        const settings = await this.repository.updateSettings(input);
-        this.onSettingsChange?.(settings);
-      })
+      .then(task)
       .catch(() => {
         // Backup status persistence cannot alter a completed local mutation.
       });

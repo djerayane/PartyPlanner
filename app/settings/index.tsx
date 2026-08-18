@@ -112,6 +112,11 @@ export default function SettingsScreen() {
             label={fr.backup.restore}
             onPress={() => void restore()}
           />
+          <AppButton
+            disabled={busy}
+            label={fr.backup.disable}
+            onPress={() => void perform(services.disableBackup)}
+          />
         </>
       ) : null}
 

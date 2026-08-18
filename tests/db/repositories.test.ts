@@ -712,6 +712,76 @@ describe('PartyPlannerRepository transactions', () => {
     ).resolves.toMatchObject({ backupFolderUri: null, lastSuccessfulBackupAt: null });
   });
 
+  test('coordinates backup generations and claims with compare and swap semantics', async () => {
+    await repo.updateSettings({
+      backupFolderUri: 'content://drive/folder',
+      backupStatus: 'up_to_date',
+    });
+
+    await expect(repo.markBackupPending()).resolves.toBe(1);
+    await expect(repo.claimBackupWrite(
+      'foreground',
+      '2026-08-18T10:00:00.000Z',
+      '2026-08-18T10:10:00.000Z',
+    )).resolves.toEqual({
+      generation: 1,
+      treeUri: 'content://drive/folder',
+    });
+
+    await expect(repo.markBackupPending()).resolves.toBe(2);
+    await expect(repo.claimBackupWrite(
+      'background',
+      '2026-08-18T10:01:00.000Z',
+      '2026-08-18T10:11:00.000Z',
+    )).resolves.toBeNull();
+    await expect(repo.isBackupWriteCurrent('foreground', 1)).resolves.toBe(false);
+    await expect(repo.completeBackupWrite(
+      'foreground',
+      1,
+      '2026-08-18T10:02:00.000Z',
+    )).resolves.toBe('pending');
+    await expect(repo.getSettings()).resolves.toMatchObject({ backupStatus: 'pending' });
+
+    await expect(repo.claimBackupWrite(
+      'background',
+      '2026-08-18T10:03:00.000Z',
+      '2026-08-18T10:13:00.000Z',
+    )).resolves.toEqual({
+      generation: 2,
+      treeUri: 'content://drive/folder',
+    });
+    await expect(repo.completeBackupWrite(
+      'background',
+      2,
+      '2026-08-18T10:04:00.000Z',
+    )).resolves.toBe('up_to_date');
+    await expect(repo.getSettings()).resolves.toMatchObject({
+      backupStatus: 'up_to_date',
+      lastSuccessfulBackupAt: '2026-08-18T10:04:00.000Z',
+    });
+  });
+
+  test('allows an expired backup claim to be recovered without releasing another owner', async () => {
+    await repo.updateSettings({ backupFolderUri: 'content://drive/folder' });
+    await repo.markBackupPending();
+    await repo.claimBackupWrite(
+      'stopped-worker',
+      '2026-08-18T10:00:00.000Z',
+      '2026-08-18T10:01:00.000Z',
+    );
+
+    await expect(repo.claimBackupWrite(
+      'replacement-worker',
+      '2026-08-18T10:01:01.000Z',
+      '2026-08-18T10:11:01.000Z',
+    )).resolves.toEqual({
+      generation: 1,
+      treeUri: 'content://drive/folder',
+    });
+    await expect(repo.failBackupWrite('stopped-worker', 1)).resolves.toBe('lost');
+    await expect(repo.isBackupWriteCurrent('replacement-worker', 1)).resolves.toBe(true);
+  });
+
   test('can run migration repeatedly without changing existing records', async () => {
     await repo.createRegistration(baseInput);
 
@@ -719,6 +789,27 @@ describe('PartyPlannerRepository transactions', () => {
 
     await expect(repo.getEvent(firstEvent.id)).resolves.toEqual(firstEvent);
     await expect(repo.listRegistrations(firstEvent.id)).resolves.toHaveLength(1);
+  });
+
+  test('upgrades a version one settings table with durable backup coordination', async () => {
+    await database.execAsync(`
+      ALTER TABLE settings DROP COLUMN backup_claim_expires_at;
+      ALTER TABLE settings DROP COLUMN backup_claim_generation;
+      ALTER TABLE settings DROP COLUMN backup_claim_owner;
+      ALTER TABLE settings DROP COLUMN backup_generation;
+      UPDATE metadata SET value = '1' WHERE key = 'schema_version';
+    `);
+
+    await migrateDatabase(database);
+    const upgraded = createPartyPlannerRepository(database);
+    await upgraded.updateSettings({ backupFolderUri: 'content://drive/folder' });
+
+    await expect(upgraded.markBackupPending()).resolves.toBe(1);
+    await expect(upgraded.claimBackupWrite(
+      'upgraded-worker',
+      '2026-08-18T10:00:00.000Z',
+      '2026-08-18T10:10:00.000Z',
+    )).resolves.toMatchObject({ generation: 1 });
   });
 });
 

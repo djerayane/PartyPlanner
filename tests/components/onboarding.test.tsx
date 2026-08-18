@@ -26,6 +26,7 @@ it('shows France as the visible default country and explains optional access fir
   expect(france.props.accessibilityState).toEqual({ checked: true });
   expect(view.getByText(/PartyPlanner peut rechercher le nom/)).toBeTruthy();
   expect(view.getByText(/La sauvegarde automatique est facultative/)).toBeTruthy();
+  expect(view.getByText(/La sauvegarde est non chiffrée/)).toBeTruthy();
 });
 
 it('finishes onboarding after contacts and backup are explicitly deferred', async () => {

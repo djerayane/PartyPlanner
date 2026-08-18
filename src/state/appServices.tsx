@@ -50,6 +50,7 @@ export interface AppServices {
   updateSettings(input: UpdateSettingsInput): Promise<AppSettings>;
   backupStatus: BackupServiceStatus;
   chooseBackupFolder(): Promise<boolean>;
+  disableBackup(): Promise<void>;
   backupNow(): Promise<void>;
   retryBackup(): Promise<void>;
   restoreBackup(): Promise<RestoreSummary | null>;
@@ -178,7 +179,7 @@ export function AppServicesProvider({
         backupServiceRef.current = service;
         const backupAwareRepository = createBackupAwareRepository(
           baseRepository,
-          () => service.schedule(),
+          (pendingAlreadyRecorded) => service.schedule(pendingAlreadyRecorded),
         );
         repositoryRef.current = backupAwareRepository;
         setRepository(backupAwareRepository);
@@ -248,6 +249,12 @@ export function AppServicesProvider({
     await service.flush();
   }, []);
 
+  const disableBackup = useCallback(async () => {
+    const service = backupServiceRef.current;
+    if (!service) throw new Error('Services unavailable');
+    await service.disableFolder();
+  }, []);
+
   const retryBackup = useCallback(async () => {
     const service = backupServiceRef.current;
     if (!service) throw new Error('Services unavailable');
@@ -275,10 +282,11 @@ export function AppServicesProvider({
     updateSettings,
     backupStatus,
     chooseBackupFolder,
+    disableBackup,
     backupNow,
     retryBackup,
     restoreBackup: restoreSelectedBackup,
-  }), [backupNow, backupStatus, chooseBackupFolder, clock, completeOnboarding, error, idFactory, repository, restoreSelectedBackup, retryBackup, retryInitialization, settings, status, updateSettings]);
+  }), [backupNow, backupStatus, chooseBackupFolder, clock, completeOnboarding, disableBackup, error, idFactory, repository, restoreSelectedBackup, retryBackup, retryInitialization, settings, status, updateSettings]);
 
   return <AppServicesContext.Provider value={value}>{children}</AppServicesContext.Provider>;
 }

@@ -22,6 +22,7 @@ export interface RestoreFile {
 
 export interface BackupDestination {
   chooseTree(): Promise<string | null>;
+  releaseTree(treeUri: string): Promise<void>;
   hasAccess(treeUri: string): Promise<boolean>;
   writeAtomic(treeUri: string, fileName: string, content: string): Promise<void>;
   listRecoveryFiles(treeUri: string): Promise<RecoveryFile[]>;

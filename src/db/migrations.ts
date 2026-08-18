@@ -1,6 +1,6 @@
 import type { SqlDatabase } from './client';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const MIGRATION_1 = `
   CREATE TABLE events (
@@ -73,6 +73,14 @@ const MIGRATION_1 = `
   ) VALUES (1, 'FR', 0, '', '', NULL, NULL, 'disabled');
 `;
 
+const MIGRATION_2 = `
+  ALTER TABLE settings ADD COLUMN backup_generation INTEGER NOT NULL DEFAULT 0
+    CHECK (backup_generation >= 0);
+  ALTER TABLE settings ADD COLUMN backup_claim_owner TEXT;
+  ALTER TABLE settings ADD COLUMN backup_claim_generation INTEGER;
+  ALTER TABLE settings ADD COLUMN backup_claim_expires_at TEXT;
+`;
+
 interface MetadataRow {
   value: string;
 }
@@ -90,7 +98,7 @@ export async function migrateDatabase(database: SqlDatabase): Promise<void> {
     'SELECT value FROM metadata WHERE key = ?',
     ['schema_version'],
   );
-  const currentVersion = row ? Number(row.value) : 0;
+  let currentVersion = row ? Number(row.value) : 0;
 
   if (currentVersion > SCHEMA_VERSION) {
     throw new Error(`Unsupported database schema version: ${currentVersion}`);
@@ -101,7 +109,18 @@ export async function migrateDatabase(database: SqlDatabase): Promise<void> {
       await transaction.execAsync(MIGRATION_1);
       await transaction.runAsync(
         'INSERT INTO metadata (key, value) VALUES (?, ?)',
-        ['schema_version', String(SCHEMA_VERSION)],
+        ['schema_version', '1'],
+      );
+    });
+    currentVersion = 1;
+  }
+
+  if (currentVersion < 2) {
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      await transaction.execAsync(MIGRATION_2);
+      await transaction.runAsync(
+        'UPDATE metadata SET value = ? WHERE key = ?',
+        [String(SCHEMA_VERSION), 'schema_version'],
       );
     });
   }

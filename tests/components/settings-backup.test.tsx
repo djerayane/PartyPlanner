@@ -26,6 +26,7 @@ class SettingsDestination implements BackupDestination {
   restoreFile: RestoreFile | null = null;
   restoreContent = '';
   writes: string[] = [];
+  releasedTrees: string[] = [];
 
   async chooseTree() { return this.chosenTree; }
   async hasAccess() { return true; }
@@ -34,6 +35,7 @@ class SettingsDestination implements BackupDestination {
   async deleteFile() {}
   async readFile() { return this.restoreContent; }
   async chooseRestoreFile() { return this.restoreFile; }
+  async releaseTree(treeUri: string) { this.releasedTrees.push(treeUri); }
 }
 
 function renderSettings(repository: TestRepository, destination = new SettingsDestination()) {
@@ -57,6 +59,7 @@ test('explains backup privacy before the organizer opts in with a selected tree'
   const { view } = renderSettings(repository);
 
   expect(await view.findByText(/contient des numéros de téléphone/)).toBeTruthy();
+  expect(view.getByText(/La sauvegarde est non chiffrée/)).toBeTruthy();
   expect(view.getByText(/pas par un mot de passe PartyPlanner/)).toBeTruthy();
   fireEvent.press(view.getByRole('button', { name: 'Choisir un dossier' }));
 
@@ -65,6 +68,23 @@ test('explains backup privacy before the organizer opts in with a selected tree'
   ));
   expect(repository.settings.backupStatus).toBe('pending');
   expect(view.getByText('Sauvegarde en attente')).toBeTruthy();
+});
+
+test('disables backup and releases the persisted tree grant', async () => {
+  const repository = new TestRepository({
+    settings: {
+      ...completedSettings,
+      backupFolderUri: 'content://drive/old-folder',
+      backupStatus: 'up_to_date',
+    },
+  });
+  const { destination, view } = renderSettings(repository);
+
+  fireEvent.press(await view.findByRole('button', { name: 'Désactiver la sauvegarde' }));
+
+  await waitFor(() => expect(repository.settings.backupFolderUri).toBeNull());
+  expect(repository.settings.backupStatus).toBe('disabled');
+  expect(destination.releasedTrees).toEqual(['content://drive/old-folder']);
 });
 
 test.each([

@@ -19,6 +19,7 @@ function nativeModule(): jest.Mocked<PartyPlannerDocumentTreeNativeModule> {
       uri: 'content://drive/backup',
       name: 'partyplanner-latest.json',
     }),
+    releasePersistableUriPermission: jest.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -35,6 +36,7 @@ test('forwards document tree operations without requesting account access', asyn
   await expect(destination.chooseRestoreFile()).resolves.toMatchObject({
     uri: 'content://drive/backup',
   });
+  await destination.releaseTree('content://drive/folder');
 
   expect(native.writeAtomic).toHaveBeenCalledWith(
     'content://drive/folder',
@@ -44,6 +46,9 @@ test('forwards document tree operations without requesting account access', asyn
   expect(native.deleteFile).toHaveBeenCalledWith(
     'content://drive/folder',
     'content://drive/recovery',
+  );
+  expect(native.releasePersistableUriPermission).toHaveBeenCalledWith(
+    'content://drive/folder',
   );
 });
 

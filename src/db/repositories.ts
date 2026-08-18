@@ -27,6 +27,13 @@ export type RepositoryError =
   | { code: 'NOT_FOUND' }
   | { code: 'CONSTRAINT'; message: string };
 
+export interface BackupWriteClaim {
+  generation: number;
+  treeUri: string;
+}
+
+export type BackupWriteCompletion = 'up_to_date' | 'pending' | 'failed' | 'lost';
+
 export interface PartyPlannerRepository {
   createEvent(input: CreateEventInput): Promise<EventRecord>;
   listEvents(): Promise<EventRecord[]>;
@@ -53,6 +60,25 @@ export interface PartyPlannerRepository {
   removeBlock(phoneE164: string): Promise<void>;
   exportBackupData(): Promise<BackupDataV1>;
   restoreBackupData(data: BackupDataV1): Promise<RestoreSummary>;
+  markBackupPending(): Promise<number>;
+  claimBackupWrite(
+    owner: string,
+    now: string,
+    expiresAt: string,
+  ): Promise<BackupWriteClaim | null>;
+  isBackupWriteCurrent(owner: string, generation: number): Promise<boolean>;
+  renewBackupWrite(
+    owner: string,
+    generation: number,
+    now: string,
+    expiresAt: string,
+  ): Promise<boolean>;
+  completeBackupWrite(
+    owner: string,
+    generation: number,
+    completedAt: string,
+  ): Promise<BackupWriteCompletion>;
+  failBackupWrite(owner: string, generation: number): Promise<BackupWriteCompletion>;
   getSettings(): Promise<AppSettings>;
   updateSettings(input: UpdateSettingsInput): Promise<AppSettings>;
 }
@@ -102,6 +128,15 @@ interface SettingsRow {
   backup_folder_uri: string | null;
   last_successful_backup_at: string | null;
   backup_status: AppSettings['backupStatus'];
+}
+
+interface BackupCoordinationRow {
+  backup_folder_uri: string | null;
+  backup_status: AppSettings['backupStatus'];
+  backup_generation: number;
+  backup_claim_owner: string | null;
+  backup_claim_generation: number | null;
+  backup_claim_expires_at: string | null;
 }
 
 interface EntryNumberRow {
@@ -798,6 +833,171 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
         throw constraint('Unable to restore backup');
       }
       return summary;
+    },
+
+    async markBackupPending() {
+      let generation = 0;
+      await database.withExclusiveTransactionAsync(async (transaction) => {
+        await transaction.runAsync(
+          `UPDATE settings SET
+            backup_generation = backup_generation + 1,
+            backup_status = CASE
+              WHEN backup_folder_uri IS NULL THEN 'disabled'
+              ELSE 'pending'
+            END
+          WHERE id = ?`,
+          [1],
+        );
+        const row = await transaction.getFirstAsync<{ backup_generation: number }>(
+          'SELECT backup_generation FROM settings WHERE id = ?',
+          [1],
+        );
+        if (!row) throw notFound();
+        generation = row.backup_generation;
+      });
+      return generation;
+    },
+
+    async claimBackupWrite(owner, now, expiresAt) {
+      let claim: BackupWriteClaim | null = null;
+      await database.withExclusiveTransactionAsync(async (transaction) => {
+        const row = await transaction.getFirstAsync<BackupCoordinationRow>(
+          `SELECT backup_folder_uri, backup_status, backup_generation,
+            backup_claim_owner, backup_claim_generation, backup_claim_expires_at
+          FROM settings WHERE id = ?`,
+          [1],
+        );
+        if (!row) throw notFound();
+        if (!row.backup_folder_uri) return;
+        const heldByAnother = row.backup_claim_owner !== null
+          && row.backup_claim_owner !== owner
+          && row.backup_claim_expires_at !== null
+          && row.backup_claim_expires_at > now;
+        if (heldByAnother) return;
+        await transaction.runAsync(
+          `UPDATE settings SET
+            backup_claim_owner = ?,
+            backup_claim_generation = ?,
+            backup_claim_expires_at = ?
+          WHERE id = ?`,
+          [owner, row.backup_generation, expiresAt, 1],
+        );
+        claim = {
+          generation: row.backup_generation,
+          treeUri: row.backup_folder_uri,
+        };
+      });
+      return claim;
+    },
+
+    async isBackupWriteCurrent(owner, generation) {
+      const row = await database.getFirstAsync<BackupCoordinationRow>(
+        `SELECT backup_folder_uri, backup_status, backup_generation,
+          backup_claim_owner, backup_claim_generation, backup_claim_expires_at
+        FROM settings WHERE id = ?`,
+        [1],
+      );
+      return Boolean(
+        row
+        && row.backup_folder_uri
+        && row.backup_generation === generation
+        && row.backup_claim_owner === owner
+        && row.backup_claim_generation === generation,
+      );
+    },
+
+    async renewBackupWrite(owner, generation, now, expiresAt) {
+      let renewed = false;
+      await database.withExclusiveTransactionAsync(async (transaction) => {
+        const row = await transaction.getFirstAsync<BackupCoordinationRow>(
+          `SELECT backup_folder_uri, backup_status, backup_generation,
+            backup_claim_owner, backup_claim_generation, backup_claim_expires_at
+          FROM settings WHERE id = ?`,
+          [1],
+        );
+        if (!row || !row.backup_folder_uri) return;
+        if (row.backup_generation !== generation
+          || row.backup_claim_owner !== owner
+          || row.backup_claim_generation !== generation
+        ) return;
+        if (row.backup_claim_expires_at !== null && row.backup_claim_expires_at <= now) return;
+        await transaction.runAsync(
+          'UPDATE settings SET backup_claim_expires_at = ? WHERE id = ?',
+          [expiresAt, 1],
+        );
+        renewed = true;
+      });
+      return renewed;
+    },
+
+    async completeBackupWrite(owner, generation, completedAt) {
+      let result: BackupWriteCompletion = 'lost';
+      await database.withExclusiveTransactionAsync(async (transaction) => {
+        const row = await transaction.getFirstAsync<BackupCoordinationRow>(
+          `SELECT backup_folder_uri, backup_status, backup_generation,
+            backup_claim_owner, backup_claim_generation, backup_claim_expires_at
+          FROM settings WHERE id = ?`,
+          [1],
+        );
+        if (!row) throw notFound();
+        if (row.backup_claim_owner !== owner || row.backup_claim_generation !== generation) return;
+        if (row.backup_generation === generation && row.backup_folder_uri) {
+          await transaction.runAsync(
+            `UPDATE settings SET
+              backup_status = 'up_to_date',
+              last_successful_backup_at = ?,
+              backup_claim_owner = NULL,
+              backup_claim_generation = NULL,
+              backup_claim_expires_at = NULL
+            WHERE id = ?`,
+            [completedAt, 1],
+          );
+          result = 'up_to_date';
+          return;
+        }
+        await transaction.runAsync(
+          `UPDATE settings SET
+            backup_status = CASE
+              WHEN backup_folder_uri IS NULL THEN 'disabled'
+              ELSE 'pending'
+            END,
+            backup_claim_owner = NULL,
+            backup_claim_generation = NULL,
+            backup_claim_expires_at = NULL
+          WHERE id = ?`,
+          [1],
+        );
+        result = row.backup_folder_uri ? 'pending' : 'lost';
+      });
+      return result;
+    },
+
+    async failBackupWrite(owner, generation) {
+      let result: BackupWriteCompletion = 'lost';
+      await database.withExclusiveTransactionAsync(async (transaction) => {
+        const row = await transaction.getFirstAsync<BackupCoordinationRow>(
+          `SELECT backup_folder_uri, backup_status, backup_generation,
+            backup_claim_owner, backup_claim_generation, backup_claim_expires_at
+          FROM settings WHERE id = ?`,
+          [1],
+        );
+        if (!row) throw notFound();
+        if (row.backup_claim_owner !== owner || row.backup_claim_generation !== generation) return;
+        const nextStatus = row.backup_folder_uri === null
+          ? 'disabled'
+          : row.backup_generation === generation ? 'failed' : 'pending';
+        await transaction.runAsync(
+          `UPDATE settings SET
+            backup_status = ?,
+            backup_claim_owner = NULL,
+            backup_claim_generation = NULL,
+            backup_claim_expires_at = NULL
+          WHERE id = ?`,
+          [nextStatus, 1],
+        );
+        result = nextStatus === 'disabled' ? 'lost' : nextStatus;
+      });
+      return result;
     },
 
     async getSettings() {

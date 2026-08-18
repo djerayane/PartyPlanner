@@ -44,6 +44,12 @@ export class TestRepository implements PartyPlannerRepository {
   settings: AppSettings;
   createEventError: unknown = null;
   listEventsError: unknown = null;
+  private backupGeneration = 0;
+  private backupClaim: {
+    owner: string;
+    generation: number;
+    expiresAt: string;
+  } | null = null;
 
   constructor(input: {
     attendance?: AttendanceRecord[];
@@ -261,6 +267,88 @@ export class TestRepository implements PartyPlannerRepository {
       attendance: data.attendance.length,
       blockedPhones: data.blockedPhones.length,
     };
+  }
+
+  async markBackupPending(): Promise<number> {
+    this.backupGeneration += 1;
+    if (this.settings.backupFolderUri) {
+      this.settings = { ...this.settings, backupStatus: 'pending' };
+    }
+    return this.backupGeneration;
+  }
+
+  async claimBackupWrite(
+    owner: string,
+    now: string,
+    expiresAt: string,
+  ): Promise<import('@/db/repositories').BackupWriteClaim | null> {
+    if (!this.settings.backupFolderUri) return null;
+    if (this.backupClaim
+      && this.backupClaim.owner !== owner
+      && this.backupClaim.expiresAt > now
+    ) return null;
+    this.backupClaim = { owner, generation: this.backupGeneration, expiresAt };
+    return {
+      generation: this.backupGeneration,
+      treeUri: this.settings.backupFolderUri,
+    };
+  }
+
+  async isBackupWriteCurrent(owner: string, generation: number): Promise<boolean> {
+    return Boolean(
+      this.settings.backupFolderUri
+      && this.backupGeneration === generation
+      && this.backupClaim?.owner === owner
+      && this.backupClaim.generation === generation,
+    );
+  }
+
+  async renewBackupWrite(
+    owner: string,
+    generation: number,
+    now: string,
+    expiresAt: string,
+  ): Promise<boolean> {
+    if (!await this.isBackupWriteCurrent(owner, generation)) return false;
+    if (!this.backupClaim || this.backupClaim.expiresAt <= now) return false;
+    this.backupClaim.expiresAt = expiresAt;
+    return true;
+  }
+
+  async completeBackupWrite(
+    owner: string,
+    generation: number,
+    completedAt: string,
+  ): Promise<import('@/db/repositories').BackupWriteCompletion> {
+    if (this.backupClaim?.owner !== owner || this.backupClaim?.generation !== generation) {
+      return 'lost';
+    }
+    this.backupClaim = null;
+    if (!this.settings.backupFolderUri) return 'lost';
+    if (this.backupGeneration !== generation) {
+      this.settings = { ...this.settings, backupStatus: 'pending' };
+      return 'pending';
+    }
+    this.settings = {
+      ...this.settings,
+      backupStatus: 'up_to_date',
+      lastSuccessfulBackupAt: completedAt,
+    };
+    return 'up_to_date';
+  }
+
+  async failBackupWrite(
+    owner: string,
+    generation: number,
+  ): Promise<import('@/db/repositories').BackupWriteCompletion> {
+    if (this.backupClaim?.owner !== owner || this.backupClaim?.generation !== generation) {
+      return 'lost';
+    }
+    this.backupClaim = null;
+    if (!this.settings.backupFolderUri) return 'lost';
+    const backupStatus = this.backupGeneration === generation ? 'failed' : 'pending';
+    this.settings = { ...this.settings, backupStatus };
+    return backupStatus;
   }
 
   async getSettings(): Promise<AppSettings> {
