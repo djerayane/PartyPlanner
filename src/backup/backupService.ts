@@ -14,6 +14,16 @@ const DEFAULT_DEBOUNCE_MS = 5_000;
 const RECOVERY_FILE_LIMIT = 5;
 const DEFAULT_CLAIM_LEASE_MS = 10 * 60 * 1_000;
 const DEFAULT_HEARTBEAT_MS = 60 * 1_000;
+let grantOperationQueue: Promise<void> = Promise.resolve();
+
+function queueGrantOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const result = grantOperationQueue.then(operation);
+  grantOperationQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
 
 export type BackupServiceState = 'disabled' | 'up_to_date' | 'pending' | 'failed';
 
@@ -192,48 +202,55 @@ export class BackupService {
   }
 
   async chooseFolder(): Promise<boolean> {
-    const previousTreeUri = (await this.repository.getSettings()).backupFolderUri;
-    const treeUri = await this.destination.chooseTree();
-    if (!treeUri) return false;
-    let settings: Awaited<ReturnType<PartyPlannerRepository['getSettings']>>;
-    try {
-      settings = await this.repository.updateSettings({
-        backupFolderUri: treeUri,
-        backupStatus: 'pending',
-      });
-    } catch (error) {
-      if (treeUri !== previousTreeUri) {
-        try {
-          await this.destination.releaseTree(treeUri);
-        } catch {
-          // Persisted grant inventory lets the next reconciliation retry cleanup.
+    return queueGrantOperation(async () => {
+      const previousTreeUri = (await this.repository.getSettings()).backupFolderUri;
+      const treeUri = await this.destination.chooseTree();
+      if (!treeUri) return false;
+      let settings: Awaited<ReturnType<PartyPlannerRepository['getSettings']>>;
+      try {
+        settings = await this.repository.updateSettings({
+          backupFolderUri: treeUri,
+          backupStatus: 'pending',
+        });
+      } catch (error) {
+        if (treeUri !== previousTreeUri) {
+          try {
+            await this.destination.releaseTree(treeUri);
+          } catch {
+            // Persisted grant inventory lets the next reconciliation retry cleanup.
+          }
         }
+        throw error;
       }
-      throw error;
-    }
-    this.onSettingsChange?.(settings);
-    await this.reconcilePersistedGrants();
-    this.publish({ ...this.status, state: 'pending', errorCode: null });
-    this.schedule();
-    return true;
+      this.onSettingsChange?.(settings);
+      await this.reconcilePersistedGrantsUnlocked();
+      this.publish({ ...this.status, state: 'pending', errorCode: null });
+      this.schedule();
+      return true;
+    });
   }
 
   async disableFolder(): Promise<void> {
-    const settings = await this.repository.updateSettings({
-      backupFolderUri: null,
-      backupStatus: 'disabled',
+    await queueGrantOperation(async () => {
+      const settings = await this.repository.updateSettings({
+        backupFolderUri: null,
+        backupStatus: 'disabled',
+      });
+      this.onSettingsChange?.(settings);
+      this.publish({ state: 'disabled', lastSuccessfulAt: null, errorCode: null });
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+      await this.reconcilePersistedGrantsUnlocked();
     });
-    this.onSettingsChange?.(settings);
-    this.publish({ state: 'disabled', lastSuccessfulAt: null, errorCode: null });
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    await this.reconcilePersistedGrants();
   }
 
   async reconcilePersistedGrants(): Promise<void> {
-    const currentTreeUri = (await this.repository.getSettings()).backupFolderUri;
+    await queueGrantOperation(() => this.reconcilePersistedGrantsUnlocked());
+  }
+
+  private async reconcilePersistedGrantsUnlocked(): Promise<void> {
     let persistedTreeUris: string[];
     try {
       persistedTreeUris = await this.destination.listPersistedTreeUris();
@@ -241,6 +258,7 @@ export class BackupService {
       return;
     }
     for (const treeUri of persistedTreeUris) {
+      const currentTreeUri = (await this.repository.getSettings()).backupFolderUri;
       if (treeUri === currentTreeUri) continue;
       try {
         await this.destination.releaseTree(treeUri);
@@ -402,7 +420,11 @@ export class BackupService {
     heartbeat: { hasLostOwnership(): boolean },
   ): Promise<boolean> {
     if (heartbeat.hasLostOwnership()) return false;
-    return this.renewClaim(generation);
+    try {
+      return await this.renewClaim(generation);
+    } catch {
+      return false;
+    }
   }
 
   private async finishStaleClaim(
@@ -412,7 +434,7 @@ export class BackupService {
     if (latestWriteStarted) {
       await this.persistPendingAfterLostOwnership(generation);
     } else {
-      await this.repository.completeBackupWrite(this.ownerId, generation, this.now());
+      await this.repository.abandonBackupWrite(this.ownerId, generation);
     }
     this.onSettingsChange?.(await this.repository.getSettings());
     this.publish({ ...this.status, state: 'pending', errorCode: null });

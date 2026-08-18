@@ -350,6 +350,22 @@ export class TestRepository implements PartyPlannerRepository {
     return 'up_to_date';
   }
 
+  async abandonBackupWrite(
+    owner: string,
+    generation: number,
+  ): Promise<import('@/db/repositories').BackupWriteCompletion> {
+    if (this.backupClaim?.owner !== owner || this.backupClaim?.generation !== generation) {
+      return 'lost';
+    }
+    this.backupClaim = null;
+    if (!this.settings.backupFolderUri) {
+      this.settings = { ...this.settings, backupStatus: 'disabled' };
+      return 'lost';
+    }
+    this.settings = { ...this.settings, backupStatus: 'pending' };
+    return 'pending';
+  }
+
   async failBackupWrite(
     owner: string,
     generation: number,

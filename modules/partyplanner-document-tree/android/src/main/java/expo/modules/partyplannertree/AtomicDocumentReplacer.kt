@@ -17,15 +17,15 @@ internal class DocumentProviderOperationException(message: String, cause: Throwa
 internal class AtomicDocumentReplacer {
   fun cleanupStale(files: List<ReplaceDocument>) {
     val failures = mutableListOf<String>()
-    var providerError: Throwable? = null
+    val providerErrors = mutableListOf<Throwable>()
     files
       .filter { it.name.startsWith(STALE_PREFIX) && STALE_SUFFIXES.any(it.name::endsWith) }
       .forEach { file ->
         val outcome = attempt { file.delete() }
         if (!outcome.succeeded) failures += "nettoyage de ${file.name} refusé"
-        outcome.error?.let { providerError = providerError ?: it }
+        outcome.error?.let(providerErrors::add)
       }
-    throwIfFailed(failures, providerError)
+    throwIfFailed(failures, providerErrors)
   }
 
   fun install(
@@ -40,23 +40,24 @@ internal class AtomicDocumentReplacer {
         val failures = mutableListOf("préparation de l’ancienne sauvegarde refusée")
         val cleanup = attempt { temporary.delete() }
         if (!cleanup.succeeded) failures += "nettoyage du fichier temporaire refusé"
-        throwFailure(failures, staged.error ?: cleanup.error)
+        throwFailure(failures, listOfNotNull(staged.error, cleanup.error))
       }
     }
 
     val installed = attempt { temporary.renameTo(canonicalName) }
     if (!installed.succeeded) {
       val failures = mutableListOf("installation de la nouvelle sauvegarde refusée")
-      var providerError = installed.error
+      val providerErrors = mutableListOf<Throwable>()
+      installed.error?.let(providerErrors::add)
       if (existing != null) {
         val rollback = attempt { existing.renameTo(canonicalName) }
         if (!rollback.succeeded) failures += "restauration de la sauvegarde canonique refusée"
-        providerError = providerError ?: rollback.error
+        rollback.error?.let(providerErrors::add)
       }
       val cleanup = attempt { temporary.delete() }
       if (!cleanup.succeeded) failures += "nettoyage du fichier temporaire refusé"
-      providerError = providerError ?: cleanup.error
-      throwFailure(failures, providerError)
+      cleanup.error?.let(providerErrors::add)
+      throwFailure(failures, providerErrors)
     }
 
     if (existing != null) {
@@ -64,7 +65,7 @@ internal class AtomicDocumentReplacer {
       if (!cleanup.succeeded) {
         throwFailure(
           listOf("nettoyage de l’ancienne sauvegarde refusé"),
-          cleanup.error,
+          listOfNotNull(cleanup.error),
         )
       }
     }
@@ -76,13 +77,14 @@ internal class AtomicDocumentReplacer {
     Outcome(false, error)
   }
 
-  private fun throwIfFailed(failures: List<String>, providerError: Throwable?) {
-    if (failures.isNotEmpty()) throwFailure(failures, providerError)
+  private fun throwIfFailed(failures: List<String>, providerErrors: List<Throwable>) {
+    if (failures.isNotEmpty()) throwFailure(failures, providerErrors)
   }
 
-  private fun throwFailure(failures: List<String>, providerError: Throwable?): Nothing {
+  private fun throwFailure(failures: List<String>, providerErrors: List<Throwable>): Nothing {
     val message = failures.joinToString("; ")
-    if (providerError is SecurityException) throw providerError
+    providerErrors.filterIsInstance<SecurityException>().firstOrNull()?.let { throw it }
+    val providerError = providerErrors.firstOrNull()
     if (providerError != null) throw DocumentProviderOperationException(message, providerError)
     throw DocumentReplacementException(message)
   }

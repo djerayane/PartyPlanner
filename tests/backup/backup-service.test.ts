@@ -27,11 +27,14 @@ class FakeDestination implements BackupDestination {
   writeError: unknown = null;
   writeGate: Promise<void> | null = null;
   writeGatePrefix: string | null = null;
+  persistedListGate: Promise<void> | null = null;
   releasedTrees: string[] = [];
   persistedTreeUris: string[] = ['content://drive/folder'];
   releaseFailures = new Set<string>();
+  chooseTreeCalls = 0;
 
   async chooseTree(): Promise<string | null> {
+    this.chooseTreeCalls += 1;
     if (this.treeUri && !this.persistedTreeUris.includes(this.treeUri)) {
       this.persistedTreeUris.push(this.treeUri);
     }
@@ -39,6 +42,11 @@ class FakeDestination implements BackupDestination {
   }
 
   async listPersistedTreeUris(): Promise<string[]> {
+    if (this.persistedListGate) {
+      const gate = this.persistedListGate;
+      this.persistedListGate = null;
+      await gate;
+    }
     return [...this.persistedTreeUris];
   }
 
@@ -250,6 +258,39 @@ describe('BackupService', () => {
     await service.reconcilePersistedGrants();
     expect(destination.persistedTreeUris).toEqual(['content://drive/folder']);
     expect(destination.releasedTrees).toEqual(['content://drive/abandoned-folder']);
+  });
+
+  test('serializes deferred startup reconciliation with a folder change across services', async () => {
+    const repository = enabledRepository();
+    const destination = new FakeDestination();
+    destination.treeUri = 'content://drive/folder-b';
+    let releaseStartupList: (() => void) | undefined;
+    destination.persistedListGate = new Promise<void>((resolve) => {
+      releaseStartupList = resolve;
+    });
+    const startupService = new BackupService({ repository, destination });
+    const settingsService = new BackupService({
+      repository,
+      destination,
+      initialStatus: { state: 'up_to_date', lastSuccessfulAt: null, errorCode: null },
+    });
+
+    const startupReconciliation = startupService.reconcilePersistedGrants();
+    for (let index = 0; index < 20 && destination.persistedListGate !== null; index += 1) {
+      await Promise.resolve();
+    }
+    expect(destination.persistedListGate).toBeNull();
+
+    const folderChange = settingsService.chooseFolder();
+    for (let index = 0; index < 20; index += 1) await Promise.resolve();
+    const changeWaitedForReconciliation = destination.chooseTreeCalls === 0;
+    releaseStartupList?.();
+    await Promise.all([startupReconciliation, folderChange]);
+
+    expect(changeWaitedForReconciliation).toBe(true);
+    expect(repository.settings.backupFolderUri).toBe('content://drive/folder-b');
+    expect(destination.persistedTreeUris).toEqual(['content://drive/folder-b']);
+    expect(destination.releasedTrees).toEqual(['content://drive/folder']);
   });
 
   test('preserves provider unavailable as the structured failure classification', async () => {
@@ -513,6 +554,90 @@ describe('BackupService', () => {
     releaseLatest?.();
     await writerFlush;
     expect(repository.settings.backupStatus).toBe('up_to_date');
+  });
+
+  test('leaves an expired uncontested claim pending when renewal fails before latest', async () => {
+    jest.setSystemTime(new Date('2026-08-18T10:00:00.000Z'));
+    const repository = enabledRepository();
+    const destination = new FakeDestination();
+    let releaseRecovery: (() => void) | undefined;
+    destination.writeGatePrefix = 'partyplanner-recovery-';
+    destination.writeGate = new Promise<void>((resolve) => {
+      releaseRecovery = resolve;
+    });
+    const service = new BackupService({
+      repository,
+      destination,
+      now: () => new Date(Date.now()).toISOString(),
+      ownerId: 'expired-without-contender',
+      leaseMs: 100,
+      heartbeatMs: 1_000,
+      initialStatus: { state: 'pending', lastSuccessfulAt: null, errorCode: null },
+    });
+
+    const flush = service.flush();
+    for (let index = 0; index < 30 && destination.writeGate !== null; index += 1) {
+      await Promise.resolve();
+    }
+    await jest.advanceTimersByTimeAsync(101);
+    releaseRecovery?.();
+    await flush;
+
+    expect(destination.latestFiles).toHaveLength(0);
+    expect(repository.settings.backupStatus).toBe('pending');
+  });
+
+  test('leaves a claim pending after a transient heartbeat error before latest', async () => {
+    class TransientRenewalRepository extends TestRepository {
+      renewalAttempts = 0;
+
+      override async renewBackupWrite(
+        owner: string,
+        generation: number,
+        now: string,
+        expiresAt: string,
+      ): Promise<boolean> {
+        this.renewalAttempts += 1;
+        if (this.renewalAttempts === 1) throw new Error('transient database error');
+        return super.renewBackupWrite(owner, generation, now, expiresAt);
+      }
+    }
+    jest.setSystemTime(new Date('2026-08-18T10:00:00.000Z'));
+    const repository = new TransientRenewalRepository({
+      events: [makeEvent()],
+      settings: {
+        ...completedSettings,
+        backupFolderUri: 'content://drive/folder',
+        backupStatus: 'pending',
+      },
+    });
+    const destination = new FakeDestination();
+    let releaseRecovery: (() => void) | undefined;
+    destination.writeGatePrefix = 'partyplanner-recovery-';
+    destination.writeGate = new Promise<void>((resolve) => {
+      releaseRecovery = resolve;
+    });
+    const service = new BackupService({
+      repository,
+      destination,
+      now: () => new Date(Date.now()).toISOString(),
+      ownerId: 'transient-heartbeat',
+      leaseMs: 1_000,
+      heartbeatMs: 20,
+      initialStatus: { state: 'pending', lastSuccessfulAt: null, errorCode: null },
+    });
+
+    const flush = service.flush();
+    for (let index = 0; index < 30 && destination.writeGate !== null; index += 1) {
+      await Promise.resolve();
+    }
+    await jest.advanceTimersByTimeAsync(20);
+    releaseRecovery?.();
+    await flush;
+
+    expect(repository.renewalAttempts).toBe(1);
+    expect(destination.latestFiles).toHaveLength(0);
+    expect(repository.settings.backupStatus).toBe('pending');
   });
 
   test('direct restore through a backup aware repository schedules exactly once', async () => {

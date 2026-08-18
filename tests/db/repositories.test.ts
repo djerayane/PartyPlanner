@@ -866,6 +866,40 @@ describe('PartyPlannerRepository transactions', () => {
     await expect(repo.isBackupWriteCurrent('replacement-worker', 1)).resolves.toBe(true);
   });
 
+  test('abandons a pre-write claim as pending without clobbering a replacement owner', async () => {
+    await repo.updateSettings({
+      backupFolderUri: 'content://drive/folder',
+      backupStatus: 'pending',
+    });
+    await repo.markBackupPending();
+    await repo.claimBackupWrite(
+      'expired-worker',
+      '2026-08-18T10:00:00.000Z',
+      '2026-08-18T10:01:00.000Z',
+    );
+
+    await expect(repo.abandonBackupWrite('expired-worker', 1)).resolves.toBe('pending');
+    await expect(repo.getSettings()).resolves.toMatchObject({ backupStatus: 'pending' });
+
+    await repo.claimBackupWrite(
+      'replacement-worker',
+      '2026-08-18T10:01:01.000Z',
+      '2026-08-18T10:11:01.000Z',
+    );
+    await expect(repo.abandonBackupWrite('expired-worker', 1)).resolves.toBe('lost');
+    await expect(repo.isBackupWriteCurrent('replacement-worker', 1)).resolves.toBe(true);
+    await expect(repo.completeBackupWrite(
+      'replacement-worker',
+      1,
+      '2026-08-18T10:02:00.000Z',
+    )).resolves.toBe('up_to_date');
+    await expect(repo.abandonBackupWrite('expired-worker', 1)).resolves.toBe('lost');
+    await expect(repo.getSettings()).resolves.toMatchObject({
+      backupStatus: 'up_to_date',
+      lastSuccessfulBackupAt: '2026-08-18T10:02:00.000Z',
+    });
+  });
+
   test('can run migration repeatedly without changing existing records', async () => {
     await repo.createRegistration(baseInput);
 

@@ -115,11 +115,41 @@ class AtomicDocumentReplacerTest {
     assertEquals("partyplanner-latest.json", temporary.name)
   }
 
+  @Test
+  fun prioritizesRollbackSecurityExceptionOverPrimaryProviderFailure() {
+    val canonical = FakeDocument(
+      "partyplanner-latest.json",
+      renameErrors = mutableListOf(null, SecurityException("grant revoked during rollback")),
+    )
+    val temporary = FakeDocument(
+      ".partyplanner-new.tmp",
+      renameError = IllegalStateException("provider offline during install"),
+    )
+
+    assertThrows(SecurityException::class.java) {
+      AtomicDocumentReplacer().install(canonical, temporary, "partyplanner-latest.json")
+    }
+  }
+
+  @Test
+  fun prioritizesTemporaryCleanupSecurityExceptionOverPrimaryProviderFailure() {
+    val temporary = FakeDocument(
+      ".partyplanner-new.tmp",
+      renameError = IllegalStateException("provider offline during install"),
+      deleteError = SecurityException("grant revoked during temporary cleanup"),
+    )
+
+    assertThrows(SecurityException::class.java) {
+      AtomicDocumentReplacer().install(null, temporary, "partyplanner-latest.json")
+    }
+  }
+
   private class FakeDocument(
     override var name: String,
     private val renameResults: MutableList<Boolean> = mutableListOf(),
     private val deleteResult: Boolean = true,
     private var renameError: Exception? = null,
+    private val renameErrors: MutableList<Exception?> = mutableListOf(),
     private var deleteError: Exception? = null,
   ) : ReplaceDocument {
     var deleted = false
@@ -127,6 +157,7 @@ class AtomicDocumentReplacerTest {
 
     override fun renameTo(name: String): Boolean {
       renameCalls += 1
+      if (renameErrors.isNotEmpty()) renameErrors.removeAt(0)?.let { throw it }
       renameError?.let { error ->
         renameError = null
         throw error

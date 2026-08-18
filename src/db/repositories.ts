@@ -78,6 +78,7 @@ export interface PartyPlannerRepository {
     generation: number,
     completedAt: string,
   ): Promise<BackupWriteCompletion>;
+  abandonBackupWrite(owner: string, generation: number): Promise<BackupWriteCompletion>;
   failBackupWrite(owner: string, generation: number): Promise<BackupWriteCompletion>;
   getSettings(): Promise<AppSettings>;
   updateSettings(input: UpdateSettingsInput): Promise<AppSettings>;
@@ -955,6 +956,34 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
           result = 'up_to_date';
           return;
         }
+        await transaction.runAsync(
+          `UPDATE settings SET
+            backup_status = CASE
+              WHEN backup_folder_uri IS NULL THEN 'disabled'
+              ELSE 'pending'
+            END,
+            backup_claim_owner = NULL,
+            backup_claim_generation = NULL,
+            backup_claim_expires_at = NULL
+          WHERE id = ?`,
+          [1],
+        );
+        result = row.backup_folder_uri ? 'pending' : 'lost';
+      });
+      return result;
+    },
+
+    async abandonBackupWrite(owner, generation) {
+      let result: BackupWriteCompletion = 'lost';
+      await database.withExclusiveTransactionAsync(async (transaction) => {
+        const row = await transaction.getFirstAsync<BackupCoordinationRow>(
+          `SELECT backup_folder_uri, backup_status, backup_generation,
+            backup_claim_owner, backup_claim_generation, backup_claim_expires_at
+          FROM settings WHERE id = ?`,
+          [1],
+        );
+        if (!row) throw notFound();
+        if (row.backup_claim_owner !== owner || row.backup_claim_generation !== generation) return;
         await transaction.runAsync(
           `UPDATE settings SET
             backup_status = CASE
