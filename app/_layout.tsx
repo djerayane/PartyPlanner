@@ -179,6 +179,7 @@ export function RootNavigator() {
         <Stack.Screen name="index" options={{ title: fr.navigation.events }} />
         <Stack.Screen name="onboarding" options={{ title: fr.navigation.onboarding }} />
         <Stack.Screen name="events/new" options={{ title: fr.navigation.newEvent }} />
+        <Stack.Screen name="settings/index" options={{ title: fr.navigation.settings }} />
       </Stack>
       <IncomingShareCoordinator />
     </>

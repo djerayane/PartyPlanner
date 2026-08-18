@@ -15,6 +15,8 @@ export default function OnboardingScreen() {
   const mountedRef = useRef(true);
   const [contactsDeferred, setContactsDeferred] = useState(false);
   const [backupDeferred, setBackupDeferred] = useState(false);
+  const [backupEnabled, setBackupEnabled] = useState(false);
+  const [backupError, setBackupError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(false);
 
@@ -36,6 +38,19 @@ export default function OnboardingScreen() {
         setSubmitting(false);
         setError(true);
       }
+    }
+  };
+
+  const chooseBackupFolder = async () => {
+    setBackupError(false);
+    try {
+      const chosen = await services.chooseBackupFolder();
+      if (chosen && mountedRef.current) {
+        setBackupEnabled(true);
+        setBackupDeferred(true);
+      }
+    } catch {
+      if (mountedRef.current) setBackupError(true);
     }
   };
 
@@ -80,10 +95,19 @@ export default function OnboardingScreen() {
         <Text style={[styles.heading, { color: theme.text }]}>{fr.onboarding.backupTitle}</Text>
         <Text style={{ color: theme.textMuted }}>{fr.onboarding.backupExplanation}</Text>
         {backupDeferred ? (
-          <Text style={{ color: theme.success }}>{fr.onboarding.backupDeferred}</Text>
+          <Text style={{ color: theme.success }}>
+            {backupEnabled ? fr.backup.pending : fr.onboarding.backupDeferred}
+          </Text>
         ) : (
-          <AppButton label={fr.onboarding.deferBackup} onPress={() => setBackupDeferred(true)} />
+          <>
+            <AppButton
+              label={fr.onboarding.chooseBackupFolder}
+              onPress={() => void chooseBackupFolder()}
+            />
+            <AppButton label={fr.onboarding.deferBackup} onPress={() => setBackupDeferred(true)} />
+          </>
         )}
+        {backupError ? <Text style={{ color: theme.danger }}>{fr.backup.operationError}</Text> : null}
       </View>
 
       {error ? <Text selectable style={{ color: theme.danger }}>{fr.onboarding.saveError}</Text> : null}

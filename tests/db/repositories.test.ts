@@ -415,6 +415,57 @@ describe('PartyPlannerRepository transactions', () => {
     ).resolves.toEqual({ count: 1 });
   });
 
+  test('atomically restores every backup table and resumes entry numbering', async () => {
+    const sourceRegistration = await repo.createRegistration(baseInput);
+    await repo.setAttendance({
+      registrationId: sourceRegistration.id,
+      checkedInAt: '2026-09-12T18:25:00.000Z',
+      method: 'qr',
+    });
+    await repo.upsertBlocks([{
+      phoneE164: '+33699999999',
+      explanation: 'Absence',
+      sourceEventId: firstEvent.id,
+      blockedAt: '2026-09-13T08:00:00.000Z',
+    }]);
+    const data = await repo.exportBackupData();
+    data.events = data.events.filter((event) => event.id === firstEvent.id);
+
+    await expect(repo.restoreBackupData(data)).resolves.toEqual({
+      events: 1,
+      registrations: 1,
+      attendance: 1,
+      blockedPhones: 1,
+    });
+    await expect(repo.getEvent(secondEvent.id)).resolves.toBeNull();
+    await expect(repo.getAttendance(baseInput.id)).resolves.toMatchObject({ method: 'qr' });
+    await expect(repo.listBlocks()).resolves.toHaveLength(1);
+    await expect(repo.createRegistration({
+      ...baseInput,
+      id: 'r-after-restore',
+      phoneE164: '+33622222222',
+      qrToken: 'qr-after-restore',
+    })).resolves.toMatchObject({ entryNumber: 2 });
+  });
+
+  test('rolls back an invalid restore before replacing live tables', async () => {
+    await repo.createRegistration(baseInput);
+    const before = await repo.exportBackupData();
+    const invalid = {
+      ...before,
+      registrations: before.registrations.map((registration) => ({
+        ...registration,
+        eventId: 'missing-event',
+      })),
+    };
+
+    await expect(repo.restoreBackupData(invalid)).rejects.toEqual({
+      code: 'CONSTRAINT',
+      message: 'Unable to restore backup',
+    });
+    await expect(repo.exportBackupData()).resolves.toEqual(before);
+  });
+
   test('creates, gets, and lists event records in start-date order', async () => {
     await expect(repo.getEvent(firstEvent.id)).resolves.toEqual(firstEvent);
     await expect(repo.getEvent('missing-event')).resolves.toBeNull();

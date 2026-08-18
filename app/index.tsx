@@ -32,6 +32,7 @@ export default function HomeScreen() {
   return (
     <Screen scroll style={styles.list}>
       <AppButton label={fr.home.createEvent} onPress={() => router.push('/events/new')} />
+      <AppButton label={fr.navigation.settings} onPress={() => router.push('/settings' as Href)} />
       {events.data.length === 0 ? (
         <StatePanel title={fr.home.emptyTitle} />
       ) : events.data.map((summary) => (

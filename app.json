@@ -7,6 +7,7 @@
     "userInterfaceStyle": "automatic",
     "plugins": [
       "expo-router",
+      "expo-background-task",
       "./plugins/withPartyPlannerShareIntent"
     ],
     "experiments": {
@@ -14,7 +15,12 @@
       "reactCompiler": true
     },
     "android": {
-      "package": "com.imnibis.partyplanner"
+      "package": "com.imnibis.partyplanner",
+      "blockedPermissions": [
+        "android.permission.MANAGE_EXTERNAL_STORAGE",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
     }
   }
 }

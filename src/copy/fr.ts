@@ -3,6 +3,7 @@ export const fr = {
     events: 'Événements',
     onboarding: 'Configuration',
     newEvent: 'Nouvel événement',
+    settings: 'Réglages',
   },
   common: {
     loading: 'Chargement en cours',
@@ -38,7 +39,8 @@ export const fr = {
     contactsDeferred: 'Recherche de contacts reportée.',
     backupTitle: 'Sauvegarde automatique',
     backupExplanation:
-      'La sauvegarde automatique est facultative. Avant de choisir un dossier, PartyPlanner expliquera quelles données seront sauvegardées.',
+      'La sauvegarde automatique est facultative. Google Drive est recommandé quand il apparaît dans le sélecteur Android. Le fichier contient des numéros de téléphone. Il est protégé par les autorisations du compte du dossier choisi, pas par un mot de passe PartyPlanner.',
+    chooseBackupFolder: 'Choisir un dossier de sauvegarde',
     deferBackup: 'Plus tard pour la sauvegarde',
     backupDeferred: 'Sauvegarde automatique reportée.',
     finish: 'Terminer la configuration',
@@ -60,6 +62,29 @@ export const fr = {
     dateInvalid: 'Saisissez une date et une heure valides.',
     capacityInvalid: 'Saisissez un nombre entier supérieur à zéro.',
     createError: "Impossible de créer l'événement. Réessayez.",
+  },
+  backup: {
+    title: 'Sauvegarde et restauration',
+    privacy:
+      'Google Drive est recommandé quand il apparaît dans le sélecteur Android. Le fichier de sauvegarde contient des numéros de téléphone. Il est protégé par les autorisations du compte du dossier choisi, pas par un mot de passe PartyPlanner.',
+    automaticTiming:
+      'Android choisit le moment des tentatives en arrière plan. Les sauvegardes après une modification restent prioritaires.',
+    disabled: 'Sauvegarde désactivée',
+    upToDate: 'Sauvegarde à jour',
+    pending: 'Sauvegarde en attente',
+    failed: 'Échec de la sauvegarde',
+    noSuccess: 'Aucune sauvegarde réussie pour le moment.',
+    lastSuccess: (value: string) => `Dernière réussite : ${value}`,
+    chooseFolder: 'Choisir un dossier',
+    changeFolder: 'Changer de dossier',
+    backupNow: 'Sauvegarder maintenant',
+    restore: 'Restaurer',
+    retry: 'Réessayer',
+    messages: 'Messages',
+    blockedPhones: 'Numéros bloqués',
+    operationError: 'Impossible de terminer cette opération. Les données locales sont inchangées.',
+    restored: (events: number, registrations: number, attendance: number, blocked: number) =>
+      `${events} ${events === 1 ? 'événement' : 'événements'}, ${registrations} ${registrations === 1 ? 'inscription' : 'inscriptions'}, ${attendance} ${attendance === 1 ? 'arrivée' : 'arrivées'} et ${blocked} ${blocked === 1 ? 'numéro bloqué' : 'numéros bloqués'} restaurés.`,
   },
   form: { unavailable: 'indisponible' },
 } as const;

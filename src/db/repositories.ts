@@ -14,6 +14,11 @@ import type {
   UpdateSettingsInput,
   UpsertBlockInput,
 } from '@/domain/types';
+import {
+  backupSettings,
+  type BackupDataV1,
+  type RestoreSummary,
+} from '@/backup/format';
 
 import type { SqlDatabase, SqlParameters } from './client';
 
@@ -46,6 +51,8 @@ export interface PartyPlannerRepository {
   closeEventWithBlocks(input: CloseEventWithBlocksInput): Promise<CloseEventWithBlocksResult>;
   listBlocks(): Promise<BlockedPhoneRecord[]>;
   removeBlock(phoneE164: string): Promise<void>;
+  exportBackupData(): Promise<BackupDataV1>;
+  restoreBackupData(data: BackupDataV1): Promise<RestoreSummary>;
   getSettings(): Promise<AppSettings>;
   updateSettings(input: UpdateSettingsInput): Promise<AppSettings>;
 }
@@ -103,6 +110,10 @@ interface EntryNumberRow {
 
 interface RegistrationIdRow {
   id: string;
+}
+
+interface CountRow {
+  count: number;
 }
 
 function mapEvent(row: EventRow): EventRecord {
@@ -572,6 +583,221 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
         [phoneE164],
       );
       if (result.changes === 0) throw notFound();
+    },
+
+    async exportBackupData() {
+      const [events, registrations, attendance, blockedPhones, appSettings] = await Promise.all([
+        database.getAllAsync<EventRow>(
+          `SELECT ${EVENT_COLUMNS} FROM events ORDER BY id`,
+        ).then((rows) => rows.map(mapEvent)),
+        database.getAllAsync<RegistrationRow>(
+          `SELECT ${REGISTRATION_COLUMNS} FROM registrations ORDER BY id`,
+        ).then((rows) => rows.map(mapRegistration)),
+        database.getAllAsync<AttendanceRow>(
+          `SELECT ${ATTENDANCE_COLUMNS} FROM attendance ORDER BY registration_id`,
+        ).then((rows) => rows.map(mapAttendance)),
+        database.getAllAsync<BlockedPhoneRow>(
+          `SELECT ${BLOCK_COLUMNS} FROM blocked_phones ORDER BY phone_e164`,
+        ).then((rows) => rows.map(mapBlockedPhone)),
+        this.getSettings(),
+      ]);
+      return {
+        events,
+        registrations,
+        attendance,
+        blockedPhones,
+        settings: backupSettings(appSettings),
+      };
+    },
+
+    async restoreBackupData(data) {
+      const summary: RestoreSummary = {
+        events: data.events.length,
+        registrations: data.registrations.length,
+        attendance: data.attendance.length,
+        blockedPhones: data.blockedPhones.length,
+      };
+      try {
+        await database.withExclusiveTransactionAsync(async (transaction) => {
+          await transaction.execAsync(`
+            DROP TABLE IF EXISTS temp.partyplanner_restore_attendance;
+            DROP TABLE IF EXISTS temp.partyplanner_restore_registrations;
+            DROP TABLE IF EXISTS temp.partyplanner_restore_blocked_phones;
+            DROP TABLE IF EXISTS temp.partyplanner_restore_events;
+
+            CREATE TEMP TABLE partyplanner_restore_events (
+              id TEXT PRIMARY KEY NOT NULL,
+              name TEXT NOT NULL,
+              starts_at TEXT NOT NULL,
+              location TEXT,
+              capacity INTEGER CHECK (capacity IS NULL OR capacity > 0),
+              status TEXT NOT NULL CHECK (status IN ('upcoming', 'active', 'closed')),
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            CREATE TEMP TABLE partyplanner_restore_registrations (
+              id TEXT PRIMARY KEY NOT NULL,
+              event_id TEXT NOT NULL,
+              entry_number INTEGER NOT NULL CHECK (entry_number >= 1),
+              phone_e164 TEXT NOT NULL,
+              display_name TEXT,
+              shared_contact_name TEXT,
+              additional_guests INTEGER NOT NULL CHECK (additional_guests >= 0),
+              qr_token TEXT NOT NULL UNIQUE,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              UNIQUE(event_id, entry_number),
+              UNIQUE(event_id, phone_e164)
+            );
+            CREATE TEMP TABLE partyplanner_restore_attendance (
+              registration_id TEXT PRIMARY KEY NOT NULL,
+              checked_in_at TEXT NOT NULL,
+              method TEXT NOT NULL CHECK (method IN ('qr', 'entry_number'))
+            );
+            CREATE TEMP TABLE partyplanner_restore_blocked_phones (
+              phone_e164 TEXT PRIMARY KEY NOT NULL,
+              explanation TEXT,
+              source_event_id TEXT,
+              blocked_at TEXT NOT NULL
+            );
+          `);
+
+          for (const item of data.events) {
+            await transaction.runAsync(
+              `INSERT INTO partyplanner_restore_events (
+                id, name, starts_at, location, capacity, status, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+              [
+                item.id,
+                item.name,
+                item.startsAt,
+                item.location,
+                item.capacity,
+                item.status,
+                item.createdAt,
+                item.updatedAt,
+              ],
+            );
+          }
+          for (const item of data.registrations) {
+            await transaction.runAsync(
+              `INSERT INTO partyplanner_restore_registrations (
+                id, event_id, entry_number, phone_e164, display_name,
+                shared_contact_name, additional_guests, qr_token, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              [
+                item.id,
+                item.eventId,
+                item.entryNumber,
+                item.phoneE164,
+                item.displayName,
+                item.sharedContactName,
+                item.additionalGuests,
+                item.qrToken,
+                item.createdAt,
+                item.updatedAt,
+              ],
+            );
+          }
+          for (const item of data.attendance) {
+            await transaction.runAsync(
+              `INSERT INTO partyplanner_restore_attendance (
+                registration_id, checked_in_at, method
+              ) VALUES (?, ?, ?)`,
+              [item.registrationId, item.checkedInAt, item.method],
+            );
+          }
+          for (const item of data.blockedPhones) {
+            await transaction.runAsync(
+              `INSERT INTO partyplanner_restore_blocked_phones (
+                phone_e164, explanation, source_event_id, blocked_at
+              ) VALUES (?, ?, ?, ?)`,
+              [item.phoneE164, item.explanation, item.sourceEventId, item.blockedAt],
+            );
+          }
+
+          const invalidReferences = await transaction.getFirstAsync<CountRow>(`
+            SELECT (
+              (SELECT COUNT(*) FROM partyplanner_restore_registrations r
+                LEFT JOIN partyplanner_restore_events e ON e.id = r.event_id
+                WHERE e.id IS NULL)
+              + (SELECT COUNT(*) FROM partyplanner_restore_attendance a
+                LEFT JOIN partyplanner_restore_registrations r ON r.id = a.registration_id
+                WHERE r.id IS NULL)
+              + (SELECT COUNT(*) FROM partyplanner_restore_blocked_phones b
+                LEFT JOIN partyplanner_restore_events e ON e.id = b.source_event_id
+                WHERE b.source_event_id IS NOT NULL AND e.id IS NULL)
+            ) AS count
+          `);
+          if (!invalidReferences || invalidReferences.count !== 0) {
+            throw constraint('Unable to restore backup');
+          }
+
+          await transaction.execAsync(`
+            DELETE FROM attendance;
+            DELETE FROM blocked_phones;
+            DELETE FROM registrations;
+            DELETE FROM events;
+          `);
+          await transaction.execAsync(`
+            INSERT INTO events (
+              id, name, starts_at, location, capacity, status, created_at, updated_at,
+              next_entry_number
+            )
+            SELECT
+              e.id, e.name, e.starts_at, e.location, e.capacity, e.status, e.created_at,
+              e.updated_at,
+              COALESCE((
+                SELECT MAX(r.entry_number) + 1
+                FROM partyplanner_restore_registrations r
+                WHERE r.event_id = e.id
+              ), 1)
+            FROM partyplanner_restore_events e;
+
+            INSERT INTO registrations (
+              id, event_id, entry_number, phone_e164, display_name,
+              shared_contact_name, additional_guests, qr_token, created_at, updated_at
+            )
+            SELECT
+              id, event_id, entry_number, phone_e164, display_name,
+              shared_contact_name, additional_guests, qr_token, created_at, updated_at
+            FROM partyplanner_restore_registrations;
+
+            INSERT INTO attendance (registration_id, checked_in_at, method)
+            SELECT registration_id, checked_in_at, method
+            FROM partyplanner_restore_attendance;
+
+            INSERT INTO blocked_phones (phone_e164, explanation, source_event_id, blocked_at)
+            SELECT phone_e164, explanation, source_event_id, blocked_at
+            FROM partyplanner_restore_blocked_phones;
+          `);
+          await transaction.runAsync(
+            `UPDATE settings SET
+              default_country = ?,
+              contact_lookup_enabled = ?,
+              invitation_message_template = ?,
+              block_explanation_message_template = ?
+            WHERE id = ?`,
+            [
+              data.settings.defaultCountry,
+              data.settings.contactLookupEnabled ? 1 : 0,
+              data.settings.invitationMessageTemplate,
+              data.settings.blockExplanationMessageTemplate,
+              1,
+            ],
+          );
+          await transaction.execAsync(`
+            DROP TABLE partyplanner_restore_attendance;
+            DROP TABLE partyplanner_restore_registrations;
+            DROP TABLE partyplanner_restore_blocked_phones;
+            DROP TABLE partyplanner_restore_events;
+          `);
+        });
+      } catch (error) {
+        if (isRepositoryError(error)) throw error;
+        throw constraint('Unable to restore backup');
+      }
+      return summary;
     },
 
     async getSettings() {

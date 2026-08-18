@@ -1,4 +1,9 @@
 import type { PartyPlannerRepository, RepositoryError } from '@/db/repositories';
+import {
+  backupSettings,
+  type BackupDataV1,
+  type RestoreSummary,
+} from '@/backup/format';
 import type {
   AppSettings,
   AttendanceRecord,
@@ -189,6 +194,73 @@ export class TestRepository implements PartyPlannerRepository {
     const index = this.blocks.findIndex((block) => block.phoneE164 === phoneE164);
     if (index < 0) throw notFound;
     this.blocks.splice(index, 1);
+  }
+
+  async exportBackupData(): Promise<BackupDataV1> {
+    return {
+      events: this.events.map((event) => ({ ...event })),
+      registrations: this.registrations.map((registration) => ({ ...registration })),
+      attendance: this.attendance.map((entry) => ({ ...entry })),
+      blockedPhones: this.blocks.map((block) => ({ ...block })),
+      settings: backupSettings(this.settings),
+    };
+  }
+
+  async restoreBackupData(data: BackupDataV1): Promise<RestoreSummary> {
+    const eventIds = new Set<string>();
+    const registrationIds = new Set<string>();
+    const eventEntryNumbers = new Set<string>();
+    const eventPhones = new Set<string>();
+    const qrTokens = new Set<string>();
+    for (const event of data.events) {
+      if (eventIds.has(event.id)) throw new Error('invalid backup');
+      eventIds.add(event.id);
+    }
+    for (const registration of data.registrations) {
+      const entryKey = `${registration.eventId}\u0000${registration.entryNumber}`;
+      const phoneKey = `${registration.eventId}\u0000${registration.phoneE164}`;
+      if (
+        registrationIds.has(registration.id)
+        || !eventIds.has(registration.eventId)
+        || eventEntryNumbers.has(entryKey)
+        || eventPhones.has(phoneKey)
+        || qrTokens.has(registration.qrToken)
+      ) throw new Error('invalid backup');
+      registrationIds.add(registration.id);
+      eventEntryNumbers.add(entryKey);
+      eventPhones.add(phoneKey);
+      qrTokens.add(registration.qrToken);
+    }
+    if (data.attendance.some((entry) => !registrationIds.has(entry.registrationId))) {
+      throw new Error('invalid backup');
+    }
+    if (data.blockedPhones.some((block) => (
+      block.sourceEventId !== null && !eventIds.has(block.sourceEventId)
+    ))) throw new Error('invalid backup');
+
+    this.events.splice(0, this.events.length, ...data.events.map((event) => ({ ...event })));
+    this.registrations.splice(
+      0,
+      this.registrations.length,
+      ...data.registrations.map((registration) => ({ ...registration })),
+    );
+    this.attendance.splice(
+      0,
+      this.attendance.length,
+      ...data.attendance.map((entry) => ({ ...entry })),
+    );
+    this.blocks.splice(
+      0,
+      this.blocks.length,
+      ...data.blockedPhones.map((block) => ({ ...block })),
+    );
+    this.settings = { ...this.settings, ...data.settings };
+    return {
+      events: data.events.length,
+      registrations: data.registrations.length,
+      attendance: data.attendance.length,
+      blockedPhones: data.blockedPhones.length,
+    };
   }
 
   async getSettings(): Promise<AppSettings> {

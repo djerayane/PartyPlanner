@@ -1,4 +1,5 @@
 import { randomUUID } from 'expo-crypto';
+import { AppState } from 'react-native';
 import {
   createContext,
   use,
@@ -24,6 +25,15 @@ import type {
   UpdateSettingsInput,
 } from '@/domain/types';
 import { fr } from '@/copy/fr';
+import {
+  BackupService,
+  createBackupAwareRepository,
+  type BackupServiceStatus,
+} from '@/backup/backupService';
+import type { BackupDestination } from '@/backup/destination';
+import type { RestoreSummary } from '@/backup/format';
+import { documentTreeDestination } from '../../modules/partyplanner-document-tree';
+import { registerBackupBackgroundTask } from '@/backup/backgroundTask';
 
 type ServiceStatus = 'loading' | 'ready' | 'error';
 
@@ -38,6 +48,11 @@ export interface AppServices {
   retryInitialization(): void;
   completeOnboarding(input: { defaultCountry: string }): Promise<void>;
   updateSettings(input: UpdateSettingsInput): Promise<AppSettings>;
+  backupStatus: BackupServiceStatus;
+  chooseBackupFolder(): Promise<boolean>;
+  backupNow(): Promise<void>;
+  retryBackup(): Promise<void>;
+  restoreBackup(): Promise<RestoreSummary | null>;
 }
 
 export interface UpcomingEventSummary {
@@ -56,6 +71,7 @@ interface AppServicesProviderProps extends PropsWithChildren {
   initialize?: () => Promise<PartyPlannerRepository>;
   now?: () => string;
   createId?: () => string;
+  backupDestination?: BackupDestination;
 }
 
 const AppServicesContext = createContext<AppServices | null>(null);
@@ -92,12 +108,14 @@ export function AppServicesProvider({
   initialize = initializeRepository,
   now = () => new Date().toISOString(),
   createId = randomUUID,
+  backupDestination = documentTreeDestination,
 }: AppServicesProviderProps) {
   const [initializer] = useState(() => initialize);
   const [clock] = useState(() => now);
   const [idFactory] = useState(() => createId);
   const repositoryPromiseRef = useRef<Promise<PartyPlannerRepository> | null>(null);
   const repositoryRef = useRef<PartyPlannerRepository | null>(null);
+  const backupServiceRef = useRef<BackupService | null>(null);
   const requestRef = useRef(0);
   const mountedRef = useRef(true);
   const [attempt, setAttempt] = useState(0);
@@ -105,11 +123,17 @@ export function AppServicesProvider({
   const [error, setError] = useState<unknown>(null);
   const [repository, setRepository] = useState<PartyPlannerRepository | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [backupStatus, setBackupStatus] = useState<BackupServiceStatus>({
+    state: 'disabled',
+    lastSuccessfulAt: null,
+    errorCode: null,
+  });
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      backupServiceRef.current?.dispose();
     };
   }, []);
 
@@ -121,21 +145,49 @@ export function AppServicesProvider({
       try {
         if (!repositoryPromiseRef.current) {
           repositoryPromiseRef.current = initializer()
-            .then((createdRepository) => {
-              repositoryRef.current = createdRepository;
-              return createdRepository;
-            })
             .catch((initializationError: unknown) => {
               repositoryPromiseRef.current = null;
               throw initializationError;
             });
         }
-        const loadedRepository = await repositoryPromiseRef.current;
-        const loadedSettings = await loadedRepository.getSettings();
+        const baseRepository = await repositoryPromiseRef.current;
+        const loadedSettings = await baseRepository.getSettings();
         if (!active || request !== requestRef.current) return;
-        setRepository(loadedRepository);
+        const service = new BackupService({
+          repository: baseRepository,
+          destination: backupDestination,
+          now: clock,
+          initialStatus: {
+            state: loadedSettings.backupStatus,
+            lastSuccessfulAt: loadedSettings.lastSuccessfulBackupAt,
+            errorCode: null,
+          },
+          onStatusChange: (nextStatus) => {
+            if (!mountedRef.current) return;
+            setBackupStatus(nextStatus);
+            setSettings((current) => current ? {
+              ...current,
+              backupStatus: nextStatus.state,
+              lastSuccessfulBackupAt: nextStatus.lastSuccessfulAt,
+            } : current);
+          },
+          onSettingsChange: (nextSettings) => {
+            if (mountedRef.current) setSettings(nextSettings);
+          },
+        });
+        backupServiceRef.current = service;
+        const backupAwareRepository = createBackupAwareRepository(
+          baseRepository,
+          () => service.schedule(),
+        );
+        repositoryRef.current = backupAwareRepository;
+        setRepository(backupAwareRepository);
         setSettings(loadedSettings);
+        setBackupStatus(service.getStatus());
         setStatus('ready');
+        if (loadedSettings.backupFolderUri) {
+          void registerBackupBackgroundTask().catch(() => undefined);
+        }
       } catch (loadError) {
         if (!active || request !== requestRef.current) return;
         setError(loadError);
@@ -147,7 +199,16 @@ export function AppServicesProvider({
     return () => {
       active = false;
     };
-  }, [attempt, initializer]);
+  }, [attempt, backupDestination, clock, initializer]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        void backupServiceRef.current?.flush();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   const retryInitialization = useCallback(() => {
     setStatus('loading');
@@ -168,11 +229,38 @@ export function AppServicesProvider({
     await updateSettings({
       defaultCountry,
       contactLookupEnabled: false,
-      backupStatus: 'disabled',
       invitationMessageTemplate: fr.onboarding.defaultInvitationTemplate,
       blockExplanationMessageTemplate: fr.onboarding.defaultBlockExplanationTemplate,
     });
   }, [updateSettings]);
+
+  const chooseBackupFolder = useCallback(async () => {
+    const service = backupServiceRef.current;
+    if (!service) throw new Error('Services unavailable');
+    const chosen = await service.chooseFolder();
+    if (chosen) void registerBackupBackgroundTask().catch(() => undefined);
+    return chosen;
+  }, []);
+
+  const backupNow = useCallback(async () => {
+    const service = backupServiceRef.current;
+    if (!service) throw new Error('Services unavailable');
+    await service.flush();
+  }, []);
+
+  const retryBackup = useCallback(async () => {
+    const service = backupServiceRef.current;
+    if (!service) throw new Error('Services unavailable');
+    await service.retry();
+  }, []);
+
+  const restoreSelectedBackup = useCallback(async () => {
+    const service = backupServiceRef.current;
+    if (!service) throw new Error('Services unavailable');
+    const result = await service.restore();
+    if (result) refreshAppData();
+    return result;
+  }, []);
 
   const value = useMemo<AppServices>(() => ({
     status,
@@ -185,7 +273,12 @@ export function AppServicesProvider({
     retryInitialization,
     completeOnboarding,
     updateSettings,
-  }), [clock, completeOnboarding, error, idFactory, repository, retryInitialization, settings, status, updateSettings]);
+    backupStatus,
+    chooseBackupFolder,
+    backupNow,
+    retryBackup,
+    restoreBackup: restoreSelectedBackup,
+  }), [backupNow, backupStatus, chooseBackupFolder, clock, completeOnboarding, error, idFactory, repository, restoreSelectedBackup, retryBackup, retryInitialization, settings, status, updateSettings]);
 
   return <AppServicesContext.Provider value={value}>{children}</AppServicesContext.Provider>;
 }
