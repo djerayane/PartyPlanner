@@ -12,6 +12,25 @@ import { useAppTheme } from '@/theme/tokens';
 
 type FieldErrors = Partial<Record<'name' | 'startsAt' | 'capacity', string>>;
 
+function parseLocalDateTime(value: string): Date | null {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})$/.exec(value);
+  if (match) {
+    const [, day, month, year, hour, minute] = match.map(Number);
+    const date = new Date(year, month - 1, day, hour, minute);
+    if (
+      date.getFullYear() === year
+      && date.getMonth() === month - 1
+      && date.getDate() === day
+      && date.getHours() === hour
+      && date.getMinutes() === minute
+    ) return date;
+    return null;
+  }
+  // Keep accepting ISO values imported from older drafts, without asking users to type them.
+  const legacy = new Date(value);
+  return Number.isNaN(legacy.getTime()) ? null : legacy;
+}
+
 export default function EventCreateScreen() {
   const router = useRouter();
   const services = useAppServices();
@@ -37,10 +56,11 @@ export default function EventCreateScreen() {
     const trimmedName = name.trim();
     const trimmedDate = startsAt.trim();
     const trimmedCapacity = capacity.trim();
+    const parsedDate = trimmedDate ? parseLocalDateTime(trimmedDate) : null;
     let parsedCapacity: number | null = null;
     if (!trimmedName) nextErrors.name = fr.eventForm.nameRequired;
     if (!trimmedDate) nextErrors.startsAt = fr.eventForm.dateRequired;
-    else if (Number.isNaN(new Date(trimmedDate).getTime())) {
+    else if (!parsedDate) {
       nextErrors.startsAt = fr.eventForm.dateInvalid;
     }
     if (trimmedCapacity) {
@@ -65,7 +85,7 @@ export default function EventCreateScreen() {
       const event = await services.repository.createEvent({
         id: services.createId(),
         name: trimmedName,
-        startsAt: new Date(trimmedDate).toISOString(),
+        startsAt: parsedDate!.toISOString(),
         location: location.trim() || null,
         capacity: parsedCapacity,
         status: 'upcoming',
@@ -94,7 +114,7 @@ export default function EventCreateScreen() {
         onChangeText={setName}
         value={name}
       />
-      {errors.name ? <Text selectable style={{ color: theme.danger }}>{errors.name}</Text> : null}
+      {errors.name ? <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>{errors.name}</Text> : null}
       <AppTextField
         autoCapitalize="none"
         label={fr.eventForm.dateTime}
@@ -102,7 +122,7 @@ export default function EventCreateScreen() {
         placeholder={fr.eventForm.dateTimePlaceholder}
         value={startsAt}
       />
-      {errors.startsAt ? <Text selectable style={{ color: theme.danger }}>{errors.startsAt}</Text> : null}
+      {errors.startsAt ? <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>{errors.startsAt}</Text> : null}
       <AppTextField
         label={fr.eventForm.location}
         onChangeText={setLocation}
@@ -114,11 +134,11 @@ export default function EventCreateScreen() {
         onChangeText={setCapacity}
         value={capacity}
       />
-      {errors.capacity ? <Text selectable style={{ color: theme.danger }}>{errors.capacity}</Text> : null}
-      {submitError ? <Text selectable style={{ color: theme.danger }}>{fr.eventForm.createError}</Text> : null}
+      {errors.capacity ? <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>{errors.capacity}</Text> : null}
+      {submitError ? <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>{fr.eventForm.createError}</Text> : null}
       <AppButton
         disabled={submitting || services.status !== 'ready'}
-        label={fr.eventForm.create}
+        label={submitError ? fr.eventForm.retryCreate : fr.eventForm.create}
         onPress={() => void submit()}
       />
     </Screen>

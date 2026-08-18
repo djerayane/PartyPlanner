@@ -97,6 +97,37 @@ test('shows the current contact while edits preserve phone identity and block me
   }));
 });
 
+test('retries a failed blocklist load without presenting a false empty state', async () => {
+  const repository = new TestRepository();
+  repository.blocks.push({
+    blockedAt: '2026-09-12T23:00:00.000Z',
+    explanation: null,
+    phoneE164: '+33612345678',
+    sourceEventId: null,
+  });
+  const listBlocks = repository.listBlocks.bind(repository);
+  let unavailable = true;
+  repository.listBlocks = async () => {
+    if (unavailable) throw new Error('database unavailable');
+    return listBlocks();
+  };
+  jest.mocked(createExpoContactDirectory).mockReturnValue(makeDirectory(null));
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <BlockedPhonesScreen />
+    </AppServicesProvider>,
+  );
+
+  expect(await view.findByRole('alert')).toHaveTextContent(
+    /Impossible de charger les numéros bloqués\./,
+  );
+  expect(view.queryByText('Aucun numéro bloqué.')).toBeNull();
+  unavailable = false;
+  fireEvent.press(view.getByRole('button', { name: 'Réessayer' }));
+
+  expect(await view.findByRole('button', { name: 'Débloquer 06 12 34 56 78' })).toBeTruthy();
+});
+
 test('requires confirmation before removing a phone block', async () => {
   const repository = new TestRepository();
   repository.blocks.push({
@@ -123,6 +154,41 @@ test('requires confirmation before removing a phone block', async () => {
 
   pressAlertAction('Débloquer');
   await waitFor(() => expect(repository.blocks).toHaveLength(0));
+});
+
+test('clears a removal error after the next removal attempt succeeds', async () => {
+  const repository = new TestRepository();
+  repository.blocks.push({
+    phoneE164: '+33612345678',
+    explanation: null,
+    sourceEventId: null,
+    blockedAt: '2026-09-12T23:00:00.000Z',
+  });
+  const removeBlock = repository.removeBlock.bind(repository);
+  let removeAttempts = 0;
+  repository.removeBlock = async (phoneE164) => {
+    removeAttempts += 1;
+    if (removeAttempts === 1) throw new Error('database unavailable');
+    return removeBlock(phoneE164);
+  };
+  jest.mocked(createExpoContactDirectory).mockReturnValue(makeDirectory(null));
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <BlockedPhonesScreen />
+    </AppServicesProvider>,
+  );
+
+  fireEvent.press(await view.findByRole('button', { name: 'Débloquer 06 12 34 56 78' }));
+  pressAlertAction('Débloquer');
+  expect(await view.findByRole('alert')).toHaveTextContent(
+    'Impossible de mettre à jour la liste.',
+  );
+
+  fireEvent.press(view.getByRole('button', { name: 'Débloquer 06 12 34 56 78' }));
+  pressAlertAction('Débloquer');
+
+  await waitFor(() => expect(view.queryByRole('alert')).toBeNull());
+  expect(repository.blocks).toHaveLength(0);
 });
 
 test('refreshes a renamed contact whenever the blocklist regains focus', async () => {

@@ -44,6 +44,34 @@ function field(view: ReturnType<typeof render>, label: string) {
   return input;
 }
 
+test('offers a contextual retry when the no-show list cannot load', async () => {
+  const registration = makeRegistration(1);
+  registration.displayName = 'Camille';
+  const repository = new TestRepository({
+    events: [makeEvent()],
+    registrations: [registration],
+  });
+  const getEvent = repository.getEvent.bind(repository);
+  let unavailable = true;
+  repository.getEvent = async (eventId) => {
+    if (unavailable) throw new Error('database unavailable');
+    return getEvent(eventId);
+  };
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <CloseEventScreen />
+    </AppServicesProvider>,
+  );
+
+  expect(await view.findByRole('alert')).toHaveTextContent(
+    /Impossible de charger cet événement\./,
+  );
+  unavailable = false;
+  fireEvent.press(view.getByRole('button', { name: 'Réessayer' }));
+
+  expect(await view.findByRole('checkbox', { name: 'Bloquer Camille' })).toBeTruthy();
+});
+
 test('selects only no-shows and counts one phone for an accompanied registration', async () => {
   const accompanied = makeRegistration(1, 3);
   accompanied.displayName = 'Camille';

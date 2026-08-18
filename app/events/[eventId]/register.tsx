@@ -1,7 +1,7 @@
 import type { Href } from 'expo-router';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { Linking, StyleSheet, Text, View } from 'react-native';
 
 import { BlockedPhoneWarning } from '@/components/BlockedPhoneWarning';
 import { CapacityWarning } from '@/components/CapacityWarning';
@@ -9,6 +9,7 @@ import { AppButton } from '@/components/AppButton';
 import { AppTextField } from '@/components/AppTextField';
 import { Screen } from '@/components/Screen';
 import { createExpoContactDirectory } from '@/contacts/contactDirectory';
+import { fr } from '@/copy/fr';
 import { normalizePhone, type CountryCode } from '@/domain/phone';
 import { evaluateRegistration } from '@/domain/registration';
 import { refreshAppData, useAppServices } from '@/state/appServices';
@@ -27,6 +28,7 @@ interface Overrides {
 export default function RegisterGuestScreen() {
   const params = useLocalSearchParams<{
     eventId: string;
+    focusPhone?: string;
     sharedPhone?: string;
     sharedName?: string;
   }>();
@@ -260,6 +262,7 @@ export default function RegisterGuestScreen() {
   return (
     <Screen scroll style={styles.form}>
       <AppTextField
+        autoFocus={params.focusPhone === '1'}
         autoComplete="tel"
         keyboardType="phone-pad"
         label="Téléphone"
@@ -267,7 +270,7 @@ export default function RegisterGuestScreen() {
         value={phone}
       />
       {errors.phone ? (
-        <Text selectable style={{ color: theme.danger }}>{errors.phone}</Text>
+        <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>{errors.phone}</Text>
       ) : null}
       <AppTextField
         autoCapitalize="words"
@@ -281,9 +284,15 @@ export default function RegisterGuestScreen() {
         </Text>
       ) : null}
       {contactsDenied ? (
-        <Text selectable style={{ color: theme.textMuted }}>
-          Accès aux contacts non accordé. Vous pouvez continuer avec le numéro.
-        </Text>
+        <View style={styles.inlineState}>
+          <Text accessibilityRole="alert" selectable style={{ color: theme.textMuted }}>
+            {fr.contacts.denied}
+          </Text>
+          <AppButton
+            label={fr.contacts.openAndroidSettings}
+            onPress={() => void Linking.openSettings().catch(() => undefined)}
+          />
+        </View>
       ) : null}
       <AppTextField
         keyboardType="number-pad"
@@ -292,16 +301,16 @@ export default function RegisterGuestScreen() {
         value={additionalGuests}
       />
       {errors.additionalGuests ? (
-        <Text selectable style={{ color: theme.danger }}>{errors.additionalGuests}</Text>
+        <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>{errors.additionalGuests}</Text>
       ) : null}
       {submitError ? (
-        <Text selectable style={{ color: theme.danger }}>
+        <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>
           Impossible d’ajouter cet invité. Réessayez.
         </Text>
       ) : null}
       <AppButton
         disabled={submitting || services.status !== 'ready'}
-        label="Ajouter l’invité"
+        label={submitError ? 'Réessayer l’ajout' : 'Ajouter l’invité'}
         onPress={() => void attemptRegistration({
           blockOverride: false,
           capacityOverride: false,
@@ -313,5 +322,6 @@ export default function RegisterGuestScreen() {
 
 const styles = StyleSheet.create({
   form: { gap: 16 },
+  inlineState: { gap: 10 },
   warning: { justifyContent: 'center' },
 });

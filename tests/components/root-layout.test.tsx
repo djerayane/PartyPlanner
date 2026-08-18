@@ -106,8 +106,7 @@ it('renders the home-list skeleton while the real root initialization is pending
     </AppServicesProvider>,
   );
 
-  expect(view.getByText('Chargement des événements')).toBeTruthy();
-  expect(view.getAllByLabelText('Chargement des événements')).toHaveLength(2);
+  expect(view.getByRole('progressbar', { name: 'Chargement des événements' })).toBeTruthy();
   expect(view.queryByText('Chargement en cours')).toBeNull();
 });
 
@@ -195,7 +194,7 @@ it('opens the paste-ready registration form when a warm share has no phone', asy
 
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith({
     pathname: '/events/[eventId]/register',
-    params: { eventId: 'event-1' },
+    params: { eventId: 'event-1', focusPhone: '1' },
   }));
   await waitFor(() => expect(mockClearInitialShare).toHaveBeenCalledTimes(1));
   expect(mockClearInitialShare).toHaveBeenCalledWith('share-no-phone');

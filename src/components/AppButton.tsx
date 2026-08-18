@@ -52,7 +52,7 @@ export function AppButton({
         transform: [{ scale: pressed && !isDisabled ? 0.98 : 1 }],
       }]}
       {...props}>
-      <Text numberOfLines={1} style={[styles.label, {
+      <Text style={[styles.label, {
         color: isDisabled
           ? theme.textMuted
           : isFilter && !selected
@@ -66,6 +66,6 @@ export function AppButton({
 }
 
 const styles = StyleSheet.create({
-  button: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
-  label: { fontSize: 16, fontWeight: '700' },
+  button: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 12 },
+  label: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
 });

@@ -42,6 +42,9 @@ test('renders the public invitation data and versioned QR payload', () => {
   expect(view.getByText('Fête du quartier')).toBeTruthy();
   expect(view.getByText('Entrée n° 14')).toBeTruthy();
   expect(view.getByText('3 personnes')).toBeTruthy();
+  expect(view.getByRole('image', {
+    name: 'Invitation pour Fête du quartier. Entrée n° 14. 3 personnes. Code QR.',
+  })).toBeTruthy();
   expect(view.getByLabelText('Contenu du QR code').props.children).toBe(
     'partyplanner:v1:random-token-value',
   );

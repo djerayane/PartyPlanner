@@ -203,7 +203,6 @@ export class BackupService {
 
   async chooseFolder(): Promise<boolean> {
     return queueGrantOperation(async () => {
-      const previousTreeUri = (await this.repository.getSettings()).backupFolderUri;
       const treeUri = await this.destination.chooseTree();
       if (!treeUri) return false;
       let settings: Awaited<ReturnType<PartyPlannerRepository['getSettings']>>;
@@ -213,7 +212,15 @@ export class BackupService {
           backupStatus: 'pending',
         });
       } catch (error) {
-        if (treeUri !== previousTreeUri) {
+        let currentTreeUri: string | null;
+        try {
+          currentTreeUri = (await this.repository.getSettings()).backupFolderUri;
+        } catch {
+          // Keep the grant when durable state cannot be confirmed. Inventory reconciliation
+          // can safely release it after settings reads recover.
+          throw error;
+        }
+        if (treeUri !== currentTreeUri) {
           try {
             await this.destination.releaseTree(treeUri);
           } catch {

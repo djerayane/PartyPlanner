@@ -4,8 +4,11 @@ import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
 import { AppTextField } from '@/components/AppTextField';
+import { LoadingSkeleton } from '@/components/HomeSkeleton';
 import { NoShowSelector } from '@/components/NoShowSelector';
 import { Screen } from '@/components/Screen';
+import { StatePanel } from '@/components/StatePanel';
+import { fr } from '@/copy/fr';
 import { blockNoShows } from '@/domain/blocklist';
 import type { CountryCode } from '@/domain/phone';
 import type { EventRecord, RegistrationRecord } from '@/domain/types';
@@ -154,17 +157,23 @@ export default function CloseEventScreen() {
   };
 
   if (services.status === 'loading' || loading) {
-    return <Screen><Text style={{ color: theme.text }}>Chargement en cours</Text></Screen>;
+    return <LoadingSkeleton label={fr.common.loadingEvent} variant="list" />;
   }
 
   if (services.status === 'error' || loadError || !event) {
-    return <Screen><Text style={{ color: theme.danger }}>Impossible de charger cet événement.</Text></Screen>;
+    return (
+      <Screen style={styles.centered}>
+        <StatePanel role="alert" title="Impossible de charger cet événement.">
+          <AppButton label={fr.common.retry} onPress={() => void load()} />
+        </StatePanel>
+      </Screen>
+    );
   }
 
   if (closed) {
     return (
       <Screen style={styles.content}>
-        <Text style={[styles.title, { color: theme.text }]}>Événement clôturé</Text>
+        <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>Événement clôturé</Text>
         <Text style={{ color: theme.textMuted }}>
           {selectedIds.size} {selectedIds.size === 1 ? 'numéro bloqué' : 'numéros bloqués'}.
         </Text>
@@ -175,9 +184,9 @@ export default function CloseEventScreen() {
             onPress={() => void shareExplanation()}
           />
         ) : null}
-        {shareStatus === 'shared' ? <Text style={{ color: theme.success }}>Partage ouvert.</Text> : null}
-        {shareStatus === 'cancelled' ? <Text style={{ color: theme.textMuted }}>Partage annulé.</Text> : null}
-        {shareStatus === 'error' ? <Text style={{ color: theme.danger }}>Impossible d’ouvrir le partage.</Text> : null}
+        {shareStatus === 'shared' ? <Text accessibilityLiveRegion="polite" style={{ color: theme.success }}>Partage ouvert.</Text> : null}
+        {shareStatus === 'cancelled' ? <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>Partage annulé.</Text> : null}
+        {shareStatus === 'error' ? <Text accessibilityRole="alert" style={{ color: theme.danger }}>Impossible d’ouvrir le partage.</Text> : null}
         <AppButton label="Retour à l'événement" onPress={() => router.replace(`/events/${eventId}`)} />
       </Screen>
     );
@@ -186,7 +195,7 @@ export default function CloseEventScreen() {
   return (
     <Screen scroll style={styles.content}>
       <View style={styles.heading}>
-        <Text style={[styles.title, { color: theme.text }]}>Clôturer {event.name}</Text>
+        <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>Clôturer {event.name}</Text>
         <Text style={{ color: theme.textMuted }}>
           Sélectionnez les absents dont le numéro doit rejoindre la liste de blocage interne.
         </Text>
@@ -213,18 +222,23 @@ export default function CloseEventScreen() {
       <Text style={{ color: theme.textMuted }}>
         Le partage reste facultatif et demandera une action séparée après la clôture.
       </Text>
-      {closeError ? <Text style={{ color: theme.danger }}>Impossible de clôturer l’événement.</Text> : null}
+      {closeError ? <Text accessibilityRole="alert" style={{ color: theme.danger }}>Impossible de clôturer l’événement.</Text> : null}
       {staleSelection ? (
         <Text accessibilityRole="alert" style={{ color: theme.warning }}>
           La sélection a changé. Vérifiez les absents avant de confirmer.
         </Text>
       ) : null}
-      <AppButton disabled={closing} label={closeLabel(selectedIds.size)} onPress={confirmClose} />
+      <AppButton
+        disabled={closing}
+        label={closeError ? 'Réessayer la clôture' : closeLabel(selectedIds.size)}
+        onPress={confirmClose}
+      />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  centered: { justifyContent: 'center' },
   content: { gap: 20 },
   heading: { gap: 8 },
   multiline: { minHeight: 112, paddingTop: 14 },

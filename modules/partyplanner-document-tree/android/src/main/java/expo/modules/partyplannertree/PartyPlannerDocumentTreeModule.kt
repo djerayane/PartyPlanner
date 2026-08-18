@@ -351,24 +351,11 @@ class PartyPlannerDocumentTreeModule : Module() {
     val temporaryName = ".partyplanner-${UUID.randomUUID()}.tmp"
     val temporary = tree.createFile(JSON_MIME_TYPE, temporaryName)
       ?: throw FileNotFoundException("Unable to create temporary document")
-    try {
+    TemporaryDocumentWriter().write(DocumentFileHandle(temporary)) {
       context.contentResolver.openOutputStream(temporary.uri, "wt")?.use { stream ->
         stream.write(content.toByteArray(Charsets.UTF_8))
         stream.flush()
       } ?: throw FileNotFoundException("Unable to open temporary document")
-    } catch (error: Exception) {
-      val cleaned = try {
-        temporary.delete()
-      } catch (_: Exception) {
-        false
-      }
-      if (!cleaned) {
-        throw DocumentProviderOperationException(
-          "Écriture interrompue et nettoyage du fichier temporaire refusé.",
-          error,
-        )
-      }
-      throw error
     }
     replacer.install(
       tree.findFile(fileName)?.let(::DocumentFileHandle),

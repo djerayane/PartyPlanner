@@ -92,7 +92,11 @@ test('shows people totals, labeled actions, filter counts, and contact-aware gue
   expect(view.getByText('Arrivé')).toBeTruthy();
   expect(view.getByText('Absent')).toBeTruthy();
 
-  fireEvent.press(view.getByRole('button', { name: 'Voir l’inscription de Camille Martin' }));
+  const guestRow = view.getByRole('button', { name: 'Voir l’inscription de Camille Martin' });
+  expect(guestRow.props.accessibilityHint).toBe(
+    'Entrée n° 1. 3 personnes. Arrivé. Téléphone : 06 12 34 56 78.',
+  );
+  fireEvent.press(guestRow);
   expect(mockPush).toHaveBeenCalledWith('/registrations/registration-1');
 
   fireEvent.press(view.getByRole('button', { name: 'Scanner un QR' }));
@@ -103,6 +107,31 @@ test('shows people totals, labeled actions, filter counts, and contact-aware gue
 
   fireEvent.press(view.getByRole('button', { name: "Clôturer l'événement" }));
   expect(mockPush).toHaveBeenCalledWith('/events/event-1/close');
+});
+
+test('explains how to add the first guest when an event is empty', async () => {
+  const view = renderEvent(
+    new TestRepository({ events: [makeEvent()] }),
+    makeDirectory(async () => null),
+  );
+
+  expect(await view.findByText('Aucun invité pour le moment')).toBeTruthy();
+  expect(view.getByText(
+    'Ajoutez un invité ici ou partagez un message depuis WhatsApp.',
+  )).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Ajouter un invité' })).toBeTruthy();
+});
+
+test('uses the correct singular in the event capacity summary', async () => {
+  const view = renderEvent(
+    new TestRepository({
+      events: [makeEvent({ capacity: 1 })],
+      registrations: [makeRegistration(1)],
+    }),
+    makeDirectory(async () => null),
+  );
+
+  expect(await view.findByText('1 personne prévue sur 1')).toBeTruthy();
 });
 
 test('filters rows without changing the people-based counts', async () => {

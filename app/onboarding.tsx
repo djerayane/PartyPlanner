@@ -5,8 +5,16 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AppButton } from '@/components/AppButton';
 import { Screen } from '@/components/Screen';
 import { fr } from '@/copy/fr';
+import type { CountryCode } from '@/domain/phone';
 import { useAppServices } from '@/state/appServices';
 import { useAppTheme } from '@/theme/tokens';
+
+const countries: { code: CountryCode; label: string }[] = [
+  { code: 'FR', label: 'France, indicatif +33' },
+  { code: 'BE', label: 'Belgique, indicatif +32' },
+  { code: 'CH', label: 'Suisse, indicatif +41' },
+  { code: 'LU', label: 'Luxembourg, indicatif +352' },
+];
 
 export default function OnboardingScreen() {
   const router = useRouter();
@@ -19,6 +27,7 @@ export default function OnboardingScreen() {
   const [backupError, setBackupError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(false);
+  const [country, setCountry] = useState<CountryCode>('FR');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -31,7 +40,7 @@ export default function OnboardingScreen() {
     setSubmitting(true);
     setError(false);
     try {
-      await services.completeOnboarding({ defaultCountry: 'FR' });
+      await services.completeOnboarding({ defaultCountry: country });
       if (mountedRef.current) router.replace('/');
     } catch {
       if (mountedRef.current) {
@@ -60,25 +69,34 @@ export default function OnboardingScreen() {
 
   return (
     <Screen scroll style={styles.content}>
-      <Text style={[styles.title, { color: theme.text }]}>{fr.onboarding.title}</Text>
+      <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
+        {fr.onboarding.title}
+      </Text>
       <Text style={{ color: theme.textMuted }}>{fr.onboarding.intro}</Text>
 
       <View style={styles.section}>
         <Text style={[styles.heading, { color: theme.text }]}>{fr.onboarding.countryLabel}</Text>
-        <Pressable
-          accessibilityLabel={fr.onboarding.france}
-          accessibilityRole="radio"
-          accessibilityState={{ checked: true }}
-          style={[styles.choice, {
-            backgroundColor: theme.surface,
-            borderColor: theme.accent,
-            borderRadius: theme.radii.control,
-          }]}>
-          <View style={[styles.radio, { borderColor: theme.accent }]}>
-            <View style={[styles.radioCenter, { backgroundColor: theme.accent }]} />
-          </View>
-          <Text style={{ color: theme.text }}>{fr.onboarding.france}</Text>
-        </Pressable>
+        {countries.map((option) => {
+          const selected = country === option.code;
+          return (
+            <Pressable
+              accessibilityLabel={option.label}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              key={option.code}
+              onPress={() => setCountry(option.code)}
+              style={[styles.choice, {
+                backgroundColor: theme.surface,
+                borderColor: selected ? theme.accent : theme.border,
+                borderRadius: theme.radii.control,
+              }]}>
+              <View style={[styles.radio, { borderColor: selected ? theme.accent : theme.border }]}>
+                {selected ? <View style={[styles.radioCenter, { backgroundColor: theme.accent }]} /> : null}
+              </View>
+              <Text style={{ color: theme.text }}>{option.label}</Text>
+            </Pressable>
+          );
+        })}
       </View>
 
       <View style={styles.section}>
@@ -107,10 +125,18 @@ export default function OnboardingScreen() {
             <AppButton label={fr.onboarding.deferBackup} onPress={() => setBackupDeferred(true)} />
           </>
         )}
-        {backupError ? <Text style={{ color: theme.danger }}>{fr.backup.operationError}</Text> : null}
+        {backupError ? (
+          <Text accessibilityRole="alert" style={{ color: theme.danger }}>
+            {fr.backup.operationError}
+          </Text>
+        ) : null}
       </View>
 
-      {error ? <Text selectable style={{ color: theme.danger }}>{fr.onboarding.saveError}</Text> : null}
+      {error ? (
+        <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>
+          {fr.onboarding.saveError}
+        </Text>
+      ) : null}
       <AppButton
         disabled={!contactsDeferred || !backupDeferred || submitting}
         label={fr.onboarding.finish}

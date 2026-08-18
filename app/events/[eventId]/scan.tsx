@@ -169,7 +169,7 @@ export default function CheckInScreen() {
   if (mode === 'number') {
     return (
       <Screen scroll style={styles.content}>
-        <Text selectable style={[styles.heading, { color: theme.text }]}>Saisir un numéro</Text>
+        <Text accessibilityRole="header" selectable style={[styles.heading, { color: theme.text }]}>Saisir un numéro</Text>
         {result ? (
           <CheckInResult
             actionDisabled={processing}
@@ -180,6 +180,7 @@ export default function CheckInScreen() {
           />
         ) : null}
         <AppTextField
+          autoFocus={cameraDenied}
           keyboardType="number-pad"
           label="Numéro d’entrée"
           onChangeText={setEntryNumber}
@@ -211,7 +212,7 @@ export default function CheckInScreen() {
           />
         ) : (
           <View style={styles.permissionPanel}>
-            <Text selectable style={[styles.heading, { color: theme.text }]}>Scanner un QR</Text>
+            <Text accessibilityRole="header" selectable style={[styles.heading, { color: theme.text }]}>Scanner un QR</Text>
             <Text selectable style={{ color: theme.text, lineHeight: 22 }}>
               Autorisez la caméra uniquement lorsque vous êtes prêt à scanner l’invitation.
             </Text>
@@ -259,7 +260,7 @@ export default function CheckInScreen() {
         </>
       ) : (
         <>
-          <Text selectable style={[styles.heading, { color: theme.text }]}>Scanner un QR</Text>
+          <Text accessibilityRole="header" selectable style={[styles.heading, { color: theme.text }]}>Scanner un QR</Text>
           <CameraView
             barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
             onBarcodeScanned={handleBarcode}

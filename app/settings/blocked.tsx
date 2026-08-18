@@ -4,10 +4,13 @@ import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
 import { AppTextField } from '@/components/AppTextField';
+import { LoadingSkeleton } from '@/components/HomeSkeleton';
 import { Screen } from '@/components/Screen';
+import { StatePanel } from '@/components/StatePanel';
 import { createExpoContactDirectory } from '@/contacts/contactDirectory';
 import { normalizePhone, type CountryCode } from '@/domain/phone';
 import type { BlockedPhoneRecord } from '@/domain/types';
+import { fr } from '@/copy/fr';
 import { refreshAppData, useAppServices } from '@/state/appServices';
 import { useAppTheme } from '@/theme/tokens';
 
@@ -25,7 +28,7 @@ export default function BlockedPhonesScreen() {
   const [editingPhone, setEditingPhone] = useState<string | null>(null);
   const [explanation, setExplanation] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<'load' | 'update' | null>(null);
   const [saving, setSaving] = useState(false);
   const defaultCountry = (services.settings?.defaultCountry ?? 'FR') as CountryCode;
   const contactsEnabled = services.settings?.contactLookupEnabled ?? false;
@@ -49,9 +52,9 @@ export default function BlockedPhonesScreen() {
       setContactNames(Object.fromEntries(
         loadedBlocks.map((block, index) => [block.phoneE164, names[index]]),
       ));
-      setError(false);
+      setError(null);
     } catch {
-      if (request === requestRef.current) setError(true);
+      if (request === requestRef.current) setError('load');
     } finally {
       if (request === requestRef.current) setLoading(false);
     }
@@ -81,10 +84,11 @@ export default function BlockedPhonesScreen() {
       setBlocks((current) => current.map((entry) => (
         entry.phoneE164 === block.phoneE164 ? updated : entry
       )));
+      setError(null);
       setEditingPhone(null);
       refreshAppData();
     } catch {
-      setError(true);
+      setError('update');
     } finally {
       setSaving(false);
     }
@@ -95,9 +99,10 @@ export default function BlockedPhonesScreen() {
     try {
       await services.repository.removeBlock(phoneE164);
       setBlocks((current) => current.filter((block) => block.phoneE164 !== phoneE164));
+      setError(null);
       refreshAppData();
     } catch {
-      setError(true);
+      setError('update');
     }
   };
 
@@ -113,13 +118,23 @@ export default function BlockedPhonesScreen() {
   };
 
   if (services.status === 'loading' || loading) {
-    return <Screen><Text style={{ color: theme.text }}>Chargement en cours</Text></Screen>;
+    return <LoadingSkeleton label={fr.common.loadingBlockedPhones} variant="list" />;
+  }
+
+  if (error === 'load') {
+    return (
+      <Screen style={styles.centered}>
+        <StatePanel role="alert" title="Impossible de charger les numéros bloqués.">
+          <AppButton label={fr.common.retry} onPress={() => void load()} />
+        </StatePanel>
+      </Screen>
+    );
   }
 
   return (
     <Screen scroll style={styles.content}>
-      <Text style={[styles.title, { color: theme.text }]}>Numéros bloqués</Text>
-      {error ? <Text style={{ color: theme.danger }}>Impossible de mettre à jour la liste.</Text> : null}
+      <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>Numéros bloqués</Text>
+      {error === 'update' ? <Text accessibilityRole="alert" style={{ color: theme.danger }}>Impossible de mettre à jour la liste.</Text> : null}
       {blocks.length === 0 ? (
         <Text style={{ color: theme.textMuted }}>Aucun numéro bloqué.</Text>
       ) : blocks.map((block) => {
@@ -177,6 +192,7 @@ export default function BlockedPhonesScreen() {
 
 const styles = StyleSheet.create({
   card: { borderWidth: 1, gap: 10, padding: 16 },
+  centered: { justifyContent: 'center' },
   content: { gap: 16 },
   multiline: { minHeight: 96, paddingTop: 14 },
   name: { fontSize: 17, fontWeight: '700' },

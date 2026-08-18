@@ -5,9 +5,11 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
 import { GuestRow } from '@/components/GuestRow';
+import { LoadingSkeleton } from '@/components/HomeSkeleton';
 import { Screen } from '@/components/Screen';
 import { StatePanel } from '@/components/StatePanel';
 import { createExpoContactDirectory } from '@/contacts/contactDirectory';
+import { fr } from '@/copy/fr';
 import type { AttendanceRecord, EventRecord, RegistrationRecord } from '@/domain/types';
 import type { CountryCode } from '@/domain/phone';
 import { useAppServices } from '@/state/appServices';
@@ -87,13 +89,13 @@ export default function EventDetailsScreen() {
   }, [load]));
 
   if (services.status === 'loading' || (!data && !loadError)) {
-    return <Screen><Text style={{ color: theme.text }}>Chargement en cours</Text></Screen>;
+    return <LoadingSkeleton label={fr.common.loadingEvent} variant="list" />;
   }
 
   if (services.status === 'error' || loadError || !data) {
     return (
       <Screen style={styles.centered}>
-        <StatePanel title="Impossible de charger cet événement.">
+        <StatePanel role="alert" title="Impossible de charger cet événement.">
           <AppButton label="Réessayer" onPress={() => void load()} />
         </StatePanel>
       </Screen>
@@ -128,7 +130,7 @@ export default function EventDetailsScreen() {
   return (
     <Screen scroll style={styles.content}>
       <View style={styles.summary}>
-        <Text selectable style={[styles.eventName, { color: theme.text }]}>
+        <Text accessibilityRole="header" selectable style={[styles.eventName, { color: theme.text }]}>
           {data.event.name}
         </Text>
         <Text selectable style={[styles.peopleCount, { color: theme.text }]}>
@@ -139,7 +141,7 @@ export default function EventDetailsScreen() {
         </Text>
         {data.event.capacity !== null ? (
           <Text selectable style={{ color: theme.textMuted }}>
-            {expectedPeople} personnes prévues sur {data.event.capacity}
+            {fr.eventDetails.capacity(expectedPeople, data.event.capacity)}
           </Text>
         ) : null}
       </View>
@@ -182,7 +184,17 @@ export default function EventDetailsScreen() {
       </View>
       <View style={styles.guestList}>
         {visibleRegistrations.length === 0 ? (
-          <Text selectable style={{ color: theme.textMuted }}>Aucun invité dans ce filtre.</Text>
+          data.registrations.length === 0 ? (
+            <StatePanel title={fr.eventDetails.emptyTitle}>
+              <Text selectable style={{ color: theme.textMuted, textAlign: 'center' }}>
+                {fr.eventDetails.emptyBody}
+              </Text>
+            </StatePanel>
+          ) : (
+            <Text selectable style={{ color: theme.textMuted }}>
+              {fr.eventDetails.filteredEmpty}
+            </Text>
+          )
         ) : visibleRegistrations.map((registration) => (
           <GuestRow
             attendance={data.attendanceByRegistration[registration.id]}

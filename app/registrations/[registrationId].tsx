@@ -9,8 +9,10 @@ import { BlockedPhoneWarning } from '@/components/BlockedPhoneWarning';
 import { CapacityWarning } from '@/components/CapacityWarning';
 import { CheckInResult } from '@/components/CheckInResult';
 import { InvitationCard } from '@/components/InvitationCard';
+import { LoadingSkeleton } from '@/components/HomeSkeleton';
 import { Screen } from '@/components/Screen';
 import { createExpoContactDirectory } from '@/contacts/contactDirectory';
+import { fr } from '@/copy/fr';
 import type { PartyPlannerRepository } from '@/db/repositories';
 import {
   checkInByNumber,
@@ -105,6 +107,7 @@ export default function RegistrationDetailsScreen() {
   const [saveStatus, setSaveStatus] = useState(false);
   const [attendanceResult, setAttendanceResult] = useState<DomainCheckInResult | null>(null);
   const [attendanceBusy, setAttendanceBusy] = useState(false);
+  const [actionError, setActionError] = useState<'check-in' | 'undo' | 'delete' | null>(null);
   const defaultCountry = (services.settings?.defaultCountry ?? 'FR') as CountryCode;
   const contactsEnabled = services.settings?.contactLookupEnabled ?? false;
   const invitationMessageTemplate = services.settings?.invitationMessageTemplate;
@@ -353,6 +356,7 @@ export default function RegistrationDetailsScreen() {
     if (!data || !services.repository || attendanceBusy) return;
     detailRequestRef.current += 1;
     setAttendanceBusy(true);
+    setActionError(null);
     try {
       const nextResult = await checkInByNumber(
         data.event.id,
@@ -365,8 +369,43 @@ export default function RegistrationDetailsScreen() {
         setData({ ...data, attendance: nextResult.attendance });
         refreshAppData();
       }
+    } catch {
+      setActionError('check-in');
     } finally {
       setAttendanceBusy(false);
+    }
+  };
+
+  const runUndo = async () => {
+    if (!data || !services.repository || attendanceBusy) return;
+    detailRequestRef.current += 1;
+    setAttendanceBusy(true);
+    setActionError(null);
+    try {
+      const nextResult = await undoCheckIn(data.registration.id, {
+        now: services.now,
+        repository: services.repository,
+      });
+      setAttendanceResult(nextResult);
+      setData((current) => current ? { ...current, attendance: null } : current);
+      refreshAppData();
+    } catch {
+      setActionError('undo');
+    } finally {
+      setAttendanceBusy(false);
+    }
+  };
+
+  const runDelete = async () => {
+    if (!data || !services.repository) return;
+    setActionError(null);
+    try {
+      detailRequestRef.current += 1;
+      await services.repository.deleteRegistration(data.registration.id);
+      refreshAppData();
+      router.replace(`/events/${data.event.id}` as Href);
+    } catch {
+      setActionError('delete');
     }
   };
 
@@ -380,17 +419,7 @@ export default function RegistrationDetailsScreen() {
         {
           text: 'Annuler l’arrivée',
           style: 'destructive',
-          onPress: () => {
-            detailRequestRef.current += 1;
-            void undoCheckIn(data.registration.id, {
-              now: services.now,
-              repository: services.repository!,
-            }).then((nextResult) => {
-              setAttendanceResult(nextResult);
-              setData((current) => current ? { ...current, attendance: null } : current);
-              refreshAppData();
-            });
-          },
+          onPress: () => void runUndo(),
         },
       ],
     );
@@ -406,31 +435,20 @@ export default function RegistrationDetailsScreen() {
         {
           text: 'Supprimer',
           style: 'destructive',
-          onPress: () => {
-            detailRequestRef.current += 1;
-            void services.repository!.deleteRegistration(data.registration.id)
-              .then(() => {
-                refreshAppData();
-                router.replace(`/events/${data.event.id}` as Href);
-              });
-          },
+          onPress: () => void runDelete(),
         },
       ],
     );
   };
 
   if (services.status === 'loading' || (!data && !loadingError)) {
-    return (
-      <Screen>
-        <Text style={{ color: theme.text }}>Chargement en cours</Text>
-      </Screen>
-    );
+    return <LoadingSkeleton label={fr.common.loadingRegistration} variant="detail" />;
   }
 
   if (loadingError || !data) {
     return (
       <Screen style={styles.centered}>
-        <Text selectable style={[styles.error, { color: theme.danger }]}>
+        <Text accessibilityRole="alert" selectable style={[styles.error, { color: theme.danger }]}>
           Impossible de charger cette inscription.
         </Text>
         <AppButton label="Réessayer" onPress={() => void retryLoad()} />
@@ -518,6 +536,25 @@ export default function RegistrationDetailsScreen() {
           unknownKind="number"
         />
       ) : null}
+      {actionError ? (
+        <View style={styles.form}>
+          <Text accessibilityRole="alert" selectable style={[styles.error, { color: theme.danger }]}>
+            {actionError === 'check-in'
+              ? 'Impossible d’enregistrer l’arrivée.'
+              : actionError === 'undo'
+                ? 'Impossible d’annuler l’arrivée.'
+                : 'Impossible de supprimer l’inscription.'}
+          </Text>
+          <AppButton
+            label="Réessayer"
+            onPress={() => void (actionError === 'check-in'
+              ? checkIn()
+              : actionError === 'undo'
+                ? runUndo()
+                : runDelete())}
+          />
+        </View>
+      ) : null}
       <View style={styles.form}>
         <AppTextField
           autoComplete="tel"
@@ -574,15 +611,18 @@ export default function RegistrationDetailsScreen() {
         />
       </View>
       {shareStatus === 'cancelled' ? (
-        <Text selectable style={{ color: theme.textMuted }}>
+        <Text accessibilityLiveRegion="polite" selectable style={{ color: theme.textMuted }}>
           Invitation non envoyée. L’inscription est bien enregistrée.
         </Text>
       ) : null}
       {shareStatus === 'shared' ? (
-        <Text selectable style={{ color: theme.success }}>Partage ouvert.</Text>
+        <Text accessibilityLiveRegion="polite" selectable style={{ color: theme.success }}>Partage ouvert.</Text>
       ) : null}
       {shareError ? (
-        <Text selectable style={[styles.error, { color: theme.danger }]}>
+        <Text
+          accessibilityRole="alert"
+          selectable
+          style={[styles.error, { color: theme.danger }]}>
           Impossible de partager l’invitation. L’inscription est bien enregistrée. Réessayez.
         </Text>
       ) : null}

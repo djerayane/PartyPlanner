@@ -15,8 +15,12 @@ interface InvitationCardProps {
 
 export const InvitationCard = forwardRef<View, InvitationCardProps>(
   function InvitationCard({ event, registration }, ref) {
+    const partySize = formatInvitationPartySize(registration);
     return (
       <View
+        accessible
+        accessibilityLabel={`Invitation pour ${event.name}. Entrée n° ${registration.entryNumber}. ${partySize}. Code QR.`}
+        accessibilityRole="image"
         collapsable={false}
         ref={ref}
         style={styles.card}>
@@ -32,7 +36,7 @@ export const InvitationCard = forwardRef<View, InvitationCardProps>(
           />
         </View>
         <Text style={styles.entryNumber}>Entrée n° {registration.entryNumber}</Text>
-        <Text style={styles.partySize}>{formatInvitationPartySize(registration)}</Text>
+        <Text style={styles.partySize}>{partySize}</Text>
       </View>
     );
   },

@@ -22,7 +22,7 @@ export default function HomeScreen() {
   if (events.status === 'error') {
     return (
       <Screen style={styles.centered}>
-        <StatePanel title={fr.home.loadError}>
+        <StatePanel role="alert" title={fr.home.loadError}>
           <AppButton label={fr.common.retry} onPress={refreshAppData} />
         </StatePanel>
       </Screen>
@@ -31,12 +31,25 @@ export default function HomeScreen() {
 
   return (
     <Screen scroll style={styles.list}>
-      <AppButton label={fr.home.createEvent} onPress={() => router.push('/events/new')} />
       <AppButton label={fr.navigation.settings} onPress={() => router.push('/settings' as Href)} />
       {events.data.length === 0 ? (
-        <StatePanel title={fr.home.emptyTitle} />
-      ) : events.data.map((summary) => (
-        <Pressable
+        <StatePanel title={fr.home.emptyTitle}>
+          <Text selectable style={{ color: theme.textMuted, textAlign: 'center' }}>
+            {fr.home.emptyBody}
+          </Text>
+          <AppButton label={fr.home.createEvent} onPress={() => router.push('/events/new')} />
+        </StatePanel>
+      ) : (
+        <>
+          <AppButton label={fr.home.createEvent} onPress={() => router.push('/events/new')} />
+          {events.data.map((summary) => (
+            <Pressable
+          accessibilityHint={`${fr.home.eventCounts(
+            summary.registrations.length,
+            summary.expectedPeople,
+          )}. ${fr.home.checkedInPeople(summary.checkedInPeople)}.${
+            summary.event.capacity ? ` ${fr.home.capacity(summary.event.capacity)}.` : ''
+          }`}
           accessibilityLabel={summary.event.name}
           accessibilityRole="button"
           key={summary.event.id}
@@ -62,8 +75,10 @@ export default function HomeScreen() {
               {fr.home.capacity(summary.event.capacity)}
             </Text>
           ) : null}
-        </Pressable>
-      ))}
+            </Pressable>
+          ))}
+        </>
+      )}
     </Screen>
   );
 }

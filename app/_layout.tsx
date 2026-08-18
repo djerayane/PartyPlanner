@@ -77,10 +77,17 @@ function IncomingShareCoordinator() {
   useEffect(() => {
     if (!pendingShare?.token || !eventId || phone === null) return;
     const acknowledgedToken = pendingShare.token;
-    const params: { eventId: string; sharedPhone?: string; sharedName?: string } = { eventId };
+    const params: {
+      eventId: string;
+      focusPhone?: string;
+      sharedPhone?: string;
+      sharedName?: string;
+    } = { eventId };
     if (phone) {
       params.sharedPhone = phone;
       if (pendingShare.contactName) params.sharedName = pendingShare.contactName;
+    } else {
+      params.focusPhone = '1';
     }
 
     router.push({ pathname: '/events/[eventId]/register', params });
@@ -105,11 +112,19 @@ function IncomingShareCoordinator() {
       && pendingShare.phones.length > 1
       && phone === null,
   );
+  const dismissPendingShare = () => {
+    const token = pendingShare?.token;
+    setPendingShare(null);
+    setSelectedEventId(null);
+    setSelectedPhone(null);
+    if (token) void clearInitialShare(token).catch(() => undefined);
+  };
 
   return (
     <Modal
+      accessibilityViewIsModal
       animationType="fade"
-      onRequestClose={() => undefined}
+      onRequestClose={dismissPendingShare}
       transparent
       visible={needsEventChoice || needsPhoneChoice}>
       <View style={styles.shareBackdrop}>
@@ -117,7 +132,7 @@ function IncomingShareCoordinator() {
           styles.sharePanel,
           { backgroundColor: theme.surface, borderColor: theme.border },
         ]}>
-          <Text style={[styles.shareTitle, { color: theme.text }]}>
+          <Text accessibilityRole="header" style={[styles.shareTitle, { color: theme.text }]}>
             {needsEventChoice ? fr.sharing.chooseEvent : fr.sharing.choosePhone}
           </Text>
           <ScrollView contentContainerStyle={styles.shareChoices}>
@@ -137,6 +152,7 @@ function IncomingShareCoordinator() {
                 />
               ))}
           </ScrollView>
+          <AppButton label={fr.common.cancel} onPress={dismissPendingShare} />
         </View>
       </View>
     </Modal>
@@ -162,7 +178,7 @@ export function RootNavigator() {
   if (services.status === 'error') {
     return (
       <Screen>
-        <StatePanel title={fr.initialization.errorTitle}>
+        <StatePanel role="alert" title={fr.initialization.errorTitle}>
           <AppButton label={fr.common.retry} onPress={services.retryInitialization} />
         </StatePanel>
       </Screen>

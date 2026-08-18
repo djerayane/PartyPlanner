@@ -21,9 +21,13 @@ export function GuestRow({
   const label = resolveGuestLabel(registration, contactName);
   const partySize = registration.additionalGuests + 1;
   const attendanceLabel = attendance ? 'Arrivé' : 'Absent';
+  const phone = label.secondary ?? label.primary;
 
   return (
     <Pressable
+      accessibilityHint={`Entrée n° ${registration.entryNumber}. ${partySize} ${
+        partySize === 1 ? 'personne' : 'personnes'
+      }. ${attendanceLabel}. Téléphone : ${phone}.`}
       accessibilityLabel={`Voir l’inscription de ${label.primary}`}
       accessibilityRole="button"
       onPress={onPress}

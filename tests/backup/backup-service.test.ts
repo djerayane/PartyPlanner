@@ -237,6 +237,56 @@ describe('BackupService', () => {
     expect(destination.releasedTrees).toEqual(['content://drive/new-folder']);
   });
 
+  test('retains a committed folder grant when the settings read after persistence fails', async () => {
+    class CommitThenReadFailureRepository extends TestRepository {
+      failSettingsReads = false;
+
+      override async getSettings() {
+        if (this.failSettingsReads) throw new Error('settings read unavailable');
+        return super.getSettings();
+      }
+
+      override async updateSettings(input: UpdateSettingsInput) {
+        const settings = await super.updateSettings(input);
+        if (input.backupFolderUri === 'content://drive/new-folder') {
+          this.failSettingsReads = true;
+          return this.getSettings();
+        }
+        return settings;
+      }
+    }
+    const repository = new CommitThenReadFailureRepository({
+      events: [makeEvent()],
+      settings: {
+        ...completedSettings,
+        backupFolderUri: 'content://drive/folder',
+        backupStatus: 'up_to_date',
+      },
+    });
+    const destination = new FakeDestination();
+    destination.treeUri = 'content://drive/new-folder';
+    const service = new BackupService({
+      repository,
+      destination,
+      initialStatus: { state: 'up_to_date', lastSuccessfulAt: null, errorCode: null },
+    });
+
+    await expect(service.chooseFolder()).rejects.toThrow('settings read unavailable');
+
+    expect(repository.settings.backupFolderUri).toBe('content://drive/new-folder');
+    expect(destination.persistedTreeUris).toEqual([
+      'content://drive/folder',
+      'content://drive/new-folder',
+    ]);
+    expect(destination.releasedTrees).toEqual([]);
+
+    repository.failSettingsReads = false;
+    await service.reconcilePersistedGrants();
+
+    expect(destination.persistedTreeUris).toEqual(['content://drive/new-folder']);
+    expect(destination.releasedTrees).toEqual(['content://drive/folder']);
+  });
+
   test('reconciles stale persisted grants after a crash and retries release failures', async () => {
     const repository = enabledRepository();
     const destination = new FakeDestination();

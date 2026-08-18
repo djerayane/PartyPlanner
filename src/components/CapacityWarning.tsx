@@ -33,7 +33,8 @@ export function CapacityWarning({
       ]}>
       <Text selectable style={[styles.title, { color: theme.warning }]}>Capacité dépassée</Text>
       <Text selectable style={{ color: theme.text }}>
-        Cette inscription porterait le total à {proposedPeople} personnes pour une limite de{' '}
+        Cette inscription porterait le total à {proposedPeople}{' '}
+        {proposedPeople === 1 ? 'personne' : 'personnes'} pour une limite de{' '}
         {capacity}.
       </Text>
       <View style={styles.actions}>

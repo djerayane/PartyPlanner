@@ -48,3 +48,19 @@ it('finishes onboarding after contacts and backup are explicitly deferred', asyn
   expect(repository.settings.backupStatus).toBe('disabled');
   expect(repository.settings.invitationMessageTemplate).not.toBe('');
 });
+
+it('lets the organizer choose the phone-number country', async () => {
+  const repository = new TestRepository({ settings: firstRunSettings });
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <OnboardingScreen />
+    </AppServicesProvider>,
+  );
+
+  fireEvent.press(await view.findByRole('radio', { name: 'Belgique, indicatif +32' }));
+  fireEvent.press(view.getByRole('button', { name: 'Plus tard pour les contacts' }));
+  fireEvent.press(view.getByRole('button', { name: 'Plus tard pour la sauvegarde' }));
+  fireEvent.press(view.getByRole('button', { name: 'Terminer la configuration' }));
+
+  await waitFor(() => expect(repository.settings.defaultCountry).toBe('BE'));
+});

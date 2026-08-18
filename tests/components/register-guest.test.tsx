@@ -185,7 +185,7 @@ it('does not grant a block override when capacity was the only confirmed warning
   fireEvent.press(view.getByRole('button', { name: 'Ajouter l’invité' }));
 
   expect(await view.findByText(
-    'Cette inscription porterait le total à 1 personnes pour une limite de 0.',
+    'Cette inscription porterait le total à 1 personne pour une limite de 0.',
   )).toBeTruthy();
   repository.blocks.push({
     phoneE164: '+33612345678',

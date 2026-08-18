@@ -23,6 +23,32 @@ beforeEach(() => {
   mockPush.mockClear();
 });
 
+it('gives an empty home one focused action and explains the first step', async () => {
+  const view = render(
+    <AppServicesProvider initialize={async () => new TestRepository()}>
+      <HomeScreen />
+    </AppServicesProvider>,
+  );
+
+  expect(await view.findByText('Aucun événement pour le moment')).toBeTruthy();
+  expect(view.getByText(
+    'Créez votre premier événement pour commencer à inscrire des invités.',
+  )).toBeTruthy();
+  expect(view.getAllByRole('button', { name: 'Créer un événement' })).toHaveLength(1);
+});
+
+it('uses the correct singular for an event capacity of one person', async () => {
+  const view = render(
+    <AppServicesProvider initialize={async () => new TestRepository({
+      events: [makeEvent({ capacity: 1 })],
+    })}>
+      <HomeScreen />
+    </AppServicesProvider>,
+  );
+
+  expect(await view.findByText('Capacité maximale : 1 personne')).toBeTruthy();
+});
+
 it('renders database-backed registration and expected-person summaries', async () => {
   const registrations = Array.from({ length: 18 }, (_, index) =>
     makeRegistration(index + 1, index < 5 ? 1 : 0),
@@ -44,6 +70,8 @@ it('renders database-backed registration and expected-person summaries', async (
 
   expect(await view.findByText('18 inscrits, 23 personnes prévues')).toBeTruthy();
   expect(view.getByText('8 personnes arrivées')).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Fête du quartier' }).props.accessibilityHint)
+    .toContain('18 inscrits, 23 personnes prévues. 8 personnes arrivées.');
   fireEvent.press(view.getByRole('button', { name: 'Créer un événement' }));
   expect(mockPush).toHaveBeenCalledWith('/events/new');
 });

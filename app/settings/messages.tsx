@@ -50,7 +50,7 @@ function MessageEditor({ initialBlockExplanation, initialInvitation }: MessageEd
 
   return (
     <Screen scroll style={styles.content}>
-      <Text style={[styles.title, { color: theme.text }]}>Messages</Text>
+      <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>Messages</Text>
       <View style={styles.section}>
         <AppTextField
           label="Message d'invitation"
@@ -67,7 +67,7 @@ function MessageEditor({ initialBlockExplanation, initialInvitation }: MessageEd
           Jetons requis : {'{eventName}'}, {'{entryNumber}'} et {'{partySize}'}.
         </Text>
         {missingTokens.map((token) => (
-          <Text key={token} style={{ color: theme.danger }}>Ajoutez le jeton {token}.</Text>
+          <Text accessibilityRole="alert" key={token} style={{ color: theme.danger }}>Ajoutez le jeton {token}.</Text>
         ))}
         <AppButton
           label="Rétablir le texte par défaut"
@@ -98,8 +98,8 @@ function MessageEditor({ initialBlockExplanation, initialInvitation }: MessageEd
           }}
         />
       </View>
-      {saved ? <Text style={{ color: theme.success }}>Messages enregistrés.</Text> : null}
-      {saveError ? <Text style={{ color: theme.danger }}>Impossible d’enregistrer les messages.</Text> : null}
+      {saved ? <Text accessibilityLiveRegion="polite" style={{ color: theme.success }}>Messages enregistrés.</Text> : null}
+      {saveError ? <Text accessibilityRole="alert" style={{ color: theme.danger }}>Impossible d’enregistrer les messages.</Text> : null}
       <AppButton disabled={saving} label="Enregistrer les messages" onPress={() => void save()} />
     </Screen>
   );

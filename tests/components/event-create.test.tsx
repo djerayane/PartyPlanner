@@ -54,6 +54,21 @@ it('labels every event field and accepts a blank capacity', async () => {
   });
 });
 
+it('accepts a simple French local date and stores the corresponding instant', async () => {
+  const repository = new TestRepository();
+  const view = renderForm(repository);
+
+  await view.findByText("Nom de l'événement");
+  expect(field(view, 'Date et heure').props.placeholder).toBe('12/09/2026 18:30');
+  fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
+  fireEvent.changeText(field(view, 'Date et heure'), '12/09/2026 18:30');
+  fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
+
+  await waitFor(() => expect(repository.events).toHaveLength(1));
+  expect(new Date(repository.events[0].startsAt).getHours()).toBe(18);
+  expect(new Date(repository.events[0].startsAt).getMinutes()).toBe(30);
+});
+
 it.each(['0', '-2', '2,5', '9007199254740992'])(
   'rejects unsafe, nonpositive, or noninteger capacity %s inline',
   async (capacity) => {
@@ -104,4 +119,13 @@ it('keeps all input values when persistence fails', async () => {
   expect(field(view, "Nom de l'événement").props.value).toBe('Soirée des voisins');
   expect(field(view, 'Capacité maximale facultative').props.value).toBe('24');
   expect(mockReplace).not.toHaveBeenCalled();
+
+  repository.createEventError = null;
+  fireEvent.press(view.getByRole('button', { name: 'Réessayer la création' }));
+  await waitFor(() => expect(repository.events).toHaveLength(1));
+  expect(repository.events[0]).toMatchObject({
+    capacity: 24,
+    location: 'Cour intérieure',
+    name: 'Soirée des voisins',
+  });
 });

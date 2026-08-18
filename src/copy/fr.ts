@@ -6,7 +6,11 @@ export const fr = {
     settings: 'Réglages',
   },
   common: {
+    cancel: 'Annuler',
     loading: 'Chargement en cours',
+    loadingEvent: 'Chargement de l’événement',
+    loadingRegistration: 'Chargement de l’inscription',
+    loadingBlockedPhones: 'Chargement des numéros bloqués',
     retry: 'Réessayer',
   },
   initialization: {
@@ -18,6 +22,7 @@ export const fr = {
   },
   home: {
     emptyTitle: 'Aucun événement pour le moment',
+    emptyBody: 'Créez votre premier événement pour commencer à inscrire des invités.',
     createEvent: 'Créer un événement',
     loading: 'Chargement des événements',
     loadError: 'Impossible de charger les événements.',
@@ -25,7 +30,15 @@ export const fr = {
       `${registrations} ${registrations === 1 ? 'inscrit' : 'inscrits'}, ${expectedPeople} ${expectedPeople === 1 ? 'personne prévue' : 'personnes prévues'}`,
     checkedInPeople: (count: number) =>
       `${count} ${count === 1 ? 'personne arrivée' : 'personnes arrivées'}`,
-    capacity: (count: number) => `Capacité maximale : ${count} personnes`,
+    capacity: (count: number) =>
+      `Capacité maximale : ${count} ${count === 1 ? 'personne' : 'personnes'}`,
+  },
+  eventDetails: {
+    emptyTitle: 'Aucun invité pour le moment',
+    emptyBody: 'Ajoutez un invité ici ou partagez un message depuis WhatsApp.',
+    filteredEmpty: 'Aucun invité ne correspond à ce filtre.',
+    capacity: (expectedPeople: number, capacity: number) =>
+      `${expectedPeople} ${expectedPeople === 1 ? 'personne prévue' : 'personnes prévues'} sur ${capacity}`,
   },
   onboarding: {
     title: 'Bienvenue dans PartyPlanner',
@@ -46,20 +59,21 @@ export const fr = {
     finish: 'Terminer la configuration',
     saveError: 'Impossible de terminer la configuration. Réessayez.',
     defaultInvitationTemplate:
-      'Invitation pour {eventName}. Entrée numéro {entryNumber}. {partySize} personne(s).',
+      'Invitation pour {eventName}. Entrée numéro {entryNumber}. Nombre de personnes : {partySize}.',
     defaultBlockExplanationTemplate:
       "Une information importante concerne votre inscription. Contactez l'organisateur pour plus de détails.",
   },
   eventForm: {
     name: "Nom de l'événement",
     dateTime: 'Date et heure',
-    dateTimePlaceholder: '2026-09-12T18:30:00.000Z',
+    dateTimePlaceholder: '12/09/2026 18:30',
     location: 'Lieu facultatif',
     capacity: 'Capacité maximale facultative',
     create: "Créer l'événement",
+    retryCreate: 'Réessayer la création',
     nameRequired: "Saisissez le nom de l'événement.",
     dateRequired: 'Saisissez la date et l’heure.',
-    dateInvalid: 'Saisissez une date et une heure valides.',
+    dateInvalid: 'Saisissez la date et l’heure au format JJ/MM/AAAA HH:MM.',
     capacityInvalid: 'Saisissez un nombre entier supérieur à zéro.',
     createError: "Impossible de créer l'événement. Réessayez.",
   },
@@ -68,7 +82,7 @@ export const fr = {
     privacy:
       'La sauvegarde est non chiffrée. Google Drive est recommandé quand il apparaît dans le sélecteur Android. Le fichier de sauvegarde contient des numéros de téléphone. Il est protégé par les autorisations du compte du dossier choisi, pas par un mot de passe PartyPlanner.',
     automaticTiming:
-      'Android choisit le moment des tentatives en arrière plan. Les sauvegardes après une modification restent prioritaires.',
+      'Android choisit le moment des tentatives en arrière-plan. Les sauvegardes après une modification restent prioritaires.',
     disabled: 'Sauvegarde désactivée',
     upToDate: 'Sauvegarde à jour',
     pending: 'Sauvegarde en attente',
@@ -76,6 +90,7 @@ export const fr = {
     noSuccess: 'Aucune sauvegarde réussie pour le moment.',
     lastSuccess: (value: string) => `Dernière réussite : ${value}`,
     chooseFolder: 'Choisir un dossier',
+    chooseFolderAgain: 'Choisir à nouveau le dossier',
     changeFolder: 'Changer de dossier',
     disable: 'Désactiver la sauvegarde',
     backupNow: 'Sauvegarder maintenant',
@@ -84,8 +99,24 @@ export const fr = {
     messages: 'Messages',
     blockedPhones: 'Numéros bloqués',
     operationError: 'Impossible de terminer cette opération. Les données locales sont inchangées.',
+    permissionRevoked:
+      'L’accès au dossier de sauvegarde a été retiré. Choisissez à nouveau le dossier. Les données locales restent disponibles.',
+    invalidRestore:
+      'Ce fichier de sauvegarde est invalide. Les données locales sont inchangées.',
+    incompatibleRestore:
+      'Cette version du fichier de sauvegarde n’est pas compatible. Les données locales sont inchangées.',
     restored: (events: number, registrations: number, attendance: number, blocked: number) =>
       `${events} ${events === 1 ? 'événement' : 'événements'}, ${registrations} ${registrations === 1 ? 'inscription' : 'inscriptions'}, ${attendance} ${attendance === 1 ? 'arrivée' : 'arrivées'} et ${blocked} ${blocked === 1 ? 'numéro bloqué' : 'numéros bloqués'} restaurés.`,
+  },
+  contacts: {
+    title: 'Noms des contacts',
+    denied:
+      'Accès aux contacts non accordé. Vous pouvez continuer avec le numéro.',
+    openAndroidSettings: 'Ouvrir les réglages Android',
+    settingsExplanation:
+      'Cette option recherche les noms dans les contacts Android. L’inscription par numéro reste disponible si l’accès est refusé ou retiré.',
+    enable: 'Activer les noms des contacts',
+    disable: 'Désactiver les noms des contacts',
   },
   form: { unavailable: 'indisponible' },
 } as const;
