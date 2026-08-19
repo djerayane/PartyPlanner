@@ -34,6 +34,11 @@ import type { BackupDestination } from '@/backup/destination';
 import type { RestoreSummary } from '@/backup/format';
 import { documentTreeDestination } from '../../modules/partyplanner-document-tree';
 import { registerBackupBackgroundTask } from '@/backup/backgroundTask';
+import { createGoogleAuthorization, type GoogleAuthorization } from '@/auth/googleAuthorization';
+import { createDriveAppDataClient } from '@/backup/driveAppData';
+import { createCloudBackupDestination } from '@/backup/cloudDestination';
+import { GoogleBackupService } from '@/backup/googleBackupService';
+import { recoverAfterSignIn, type RecoveryResult } from '@/backup/recovery';
 
 type ServiceStatus = 'loading' | 'ready' | 'error';
 
@@ -54,6 +59,9 @@ export interface AppServices {
   backupNow(): Promise<void>;
   retryBackup(): Promise<void>;
   restoreBackup(): Promise<RestoreSummary | null>;
+  connectGoogleBackup(): Promise<RecoveryResult>;
+  disconnectGoogleBackup(): Promise<void>;
+  deleteGoogleBackup(): Promise<void>;
 }
 
 export interface UpcomingEventSummary {
@@ -73,6 +81,8 @@ interface AppServicesProviderProps extends PropsWithChildren {
   now?: () => string;
   createId?: () => string;
   backupDestination?: BackupDestination;
+  googleAuthorization?: GoogleAuthorization;
+  driveFetch?: typeof fetch;
 }
 
 const AppServicesContext = createContext<AppServices | null>(null);
@@ -110,6 +120,8 @@ export function AppServicesProvider({
   now = () => new Date().toISOString(),
   createId = randomUUID,
   backupDestination = documentTreeDestination,
+  googleAuthorization,
+  driveFetch,
 }: AppServicesProviderProps) {
   const [initializer] = useState(() => initialize);
   const [clock] = useState(() => now);
@@ -117,6 +129,9 @@ export function AppServicesProvider({
   const repositoryPromiseRef = useRef<Promise<PartyPlannerRepository> | null>(null);
   const repositoryRef = useRef<PartyPlannerRepository | null>(null);
   const backupServiceRef = useRef<BackupService | null>(null);
+  const googleBackupServiceRef = useRef<GoogleBackupService | null>(null);
+  const googleAuthorizationRef = useRef<GoogleAuthorization | null>(null);
+  const settingsRef = useRef<AppSettings | null>(null);
   const requestRef = useRef(0);
   const mountedRef = useRef(true);
   const [attempt, setAttempt] = useState(0);
@@ -171,8 +186,16 @@ export function AppServicesProvider({
               backupStatus: nextStatus.state,
               lastSuccessfulBackupAt: nextStatus.lastSuccessfulAt,
             } : current);
+            if (settingsRef.current) {
+              settingsRef.current = {
+                ...settingsRef.current,
+                backupStatus: nextStatus.state,
+                lastSuccessfulBackupAt: nextStatus.lastSuccessfulAt,
+              };
+            }
           },
           onSettingsChange: (nextSettings) => {
+            settingsRef.current = nextSettings;
             if (mountedRef.current) setSettings(nextSettings);
           },
         });
@@ -180,14 +203,36 @@ export function AppServicesProvider({
         void service.reconcilePersistedGrants().catch(() => undefined);
         const backupAwareRepository = createBackupAwareRepository(
           baseRepository,
-          (pendingAlreadyRecorded) => service.schedule(pendingAlreadyRecorded),
+          (pendingAlreadyRecorded) => {
+            if (settingsRef.current?.backupConnectionState === 'connected') {
+              googleBackupServiceRef.current?.schedule();
+            } else {
+              service.schedule(pendingAlreadyRecorded);
+            }
+          },
         );
         repositoryRef.current = backupAwareRepository;
+        const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '';
+        const configuredAuthorization = googleAuthorization
+          ?? (webClientId.trim() ? createGoogleAuthorization(webClientId) : null);
+        if (loadedSettings.backupConnectionState === 'connected' && configuredAuthorization) {
+          googleAuthorizationRef.current = configuredAuthorization;
+          googleBackupServiceRef.current = new GoogleBackupService({
+            repository: backupAwareRepository,
+            destination: createCloudBackupDestination(createDriveAppDataClient(
+              () => configuredAuthorization.getAccessToken(),
+              driveFetch,
+            )),
+            installationId: loadedSettings.backupInstallationId ?? undefined,
+            now: clock,
+          });
+        }
         setRepository(backupAwareRepository);
         setSettings(loadedSettings);
+        settingsRef.current = loadedSettings;
         setBackupStatus(service.getStatus());
         setStatus('ready');
-        if (loadedSettings.backupFolderUri) {
+        if (loadedSettings.backupConnectionState === 'connected' || loadedSettings.backupFolderUri) {
           void registerBackupBackgroundTask().catch(() => undefined);
         }
       } catch (loadError) {
@@ -201,12 +246,16 @@ export function AppServicesProvider({
     return () => {
       active = false;
     };
-  }, [attempt, backupDestination, clock, initializer]);
+  }, [attempt, backupDestination, clock, driveFetch, googleAuthorization, initializer]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
-        void backupServiceRef.current?.flush();
+        if (settingsRef.current?.backupConnectionState === 'connected') {
+          void googleBackupServiceRef.current?.flush();
+        } else {
+          void backupServiceRef.current?.flush();
+        }
       }
     });
     return () => subscription.remove();
@@ -222,6 +271,7 @@ export function AppServicesProvider({
     const activeRepository = repositoryRef.current;
     if (!activeRepository) throw new Error('Services unavailable');
     const updatedSettings = await activeRepository.updateSettings(input);
+    settingsRef.current = updatedSettings;
     if (mountedRef.current) setSettings(updatedSettings);
     refreshAppData();
     return updatedSettings;
@@ -248,6 +298,14 @@ export function AppServicesProvider({
   }, []);
 
   const backupNow = useCallback(async () => {
+    if (settingsRef.current?.backupConnectionState === 'connected') {
+      if (!googleBackupServiceRef.current) throw new Error('Google backup unavailable');
+      await googleBackupServiceRef.current.flush();
+      const next = await repositoryRef.current!.getSettings();
+      settingsRef.current = next;
+      if (mountedRef.current) setSettings(next);
+      return;
+    }
     const service = backupServiceRef.current;
     if (!service) throw new Error('Services unavailable');
     await service.flush();
@@ -260,10 +318,14 @@ export function AppServicesProvider({
   }, []);
 
   const retryBackup = useCallback(async () => {
+    if (settingsRef.current?.backupConnectionState === 'connected') {
+      await backupNow();
+      return;
+    }
     const service = backupServiceRef.current;
     if (!service) throw new Error('Services unavailable');
     await service.retry();
-  }, []);
+  }, [backupNow]);
 
   const restoreSelectedBackup = useCallback(async () => {
     const service = backupServiceRef.current;
@@ -271,6 +333,76 @@ export function AppServicesProvider({
     const result = await service.restore();
     if (result) refreshAppData();
     return result;
+  }, []);
+
+  const connectGoogleBackup = useCallback(async (): Promise<RecoveryResult> => {
+    const activeRepository = repositoryRef.current;
+    if (!activeRepository) throw new Error('Services unavailable');
+    const authorization = googleAuthorization ?? createGoogleAuthorization(
+      process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '',
+    );
+    const account = await authorization.signIn();
+    googleAuthorizationRef.current = authorization;
+    const client = createDriveAppDataClient(
+      () => authorization.getAccessToken(),
+      driveFetch,
+    );
+    const destination = createCloudBackupDestination(client);
+    const recovery = await recoverAfterSignIn(activeRepository, destination);
+    if (recovery.kind === 'local_conflict') {
+      await updateSettings({
+        backupAccountEmail: account.email,
+        backupConnectionState: 'conflict',
+        backupStatus: 'failed',
+      });
+      return recovery;
+    }
+    const service = new GoogleBackupService({
+      repository: activeRepository,
+      destination,
+      now: clock,
+    });
+    googleBackupServiceRef.current = service;
+    await service.connect(account);
+    await service.flush();
+    const next = await activeRepository.getSettings();
+    settingsRef.current = next;
+    if (mountedRef.current) setSettings(next);
+    refreshAppData();
+    void registerBackupBackgroundTask().catch(() => undefined);
+    return recovery;
+  }, [clock, driveFetch, googleAuthorization, updateSettings]);
+
+  const disconnectGoogleBackup = useCallback(async () => {
+    const activeRepository = repositoryRef.current;
+    if (!activeRepository) throw new Error('Services unavailable');
+    if (googleBackupServiceRef.current) {
+      await googleBackupServiceRef.current.disconnect();
+    } else {
+      await activeRepository.updateSettings({
+        backupAccountEmail: null,
+        backupConnectionState: 'disabled',
+        backupFolderUri: null,
+        backupInstallationId: null,
+        backupRemoteFileId: null,
+        backupRemoteRevision: null,
+        backupStatus: 'disabled',
+      });
+    }
+    await googleAuthorizationRef.current?.signOut();
+    googleBackupServiceRef.current = null;
+    googleAuthorizationRef.current = null;
+    const next = await activeRepository.getSettings();
+    settingsRef.current = next;
+    if (mountedRef.current) setSettings(next);
+  }, []);
+
+  const deleteGoogleBackup = useCallback(async () => {
+    if (!googleBackupServiceRef.current) throw new Error('Google backup unavailable');
+    await googleBackupServiceRef.current.deleteCloudBackup();
+    const next = await repositoryRef.current!.getSettings();
+    settingsRef.current = next;
+    if (mountedRef.current) setSettings(next);
   }, []);
 
   const value = useMemo<AppServices>(() => ({
@@ -290,7 +422,10 @@ export function AppServicesProvider({
     backupNow,
     retryBackup,
     restoreBackup: restoreSelectedBackup,
-  }), [backupNow, backupStatus, chooseBackupFolder, clock, completeOnboarding, disableBackup, error, idFactory, repository, restoreSelectedBackup, retryBackup, retryInitialization, settings, status, updateSettings]);
+    connectGoogleBackup,
+    disconnectGoogleBackup,
+    deleteGoogleBackup,
+  }), [backupNow, backupStatus, chooseBackupFolder, clock, completeOnboarding, connectGoogleBackup, deleteGoogleBackup, disableBackup, disconnectGoogleBackup, error, idFactory, repository, restoreSelectedBackup, retryBackup, retryInitialization, settings, status, updateSettings]);
 
   return <AppServicesContext.Provider value={value}>{children}</AppServicesContext.Provider>;
 }

@@ -1,11 +1,10 @@
 import type { Href } from 'expo-router';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
 import { Screen } from '@/components/Screen';
-import { BackupFormatError } from '@/backup/format';
 import { createExpoContactDirectory } from '@/contacts/contactDirectory';
 import { fr } from '@/copy/fr';
 import type { CountryCode } from '@/domain/phone';
@@ -26,48 +25,27 @@ export default function SettingsScreen() {
   const router = useRouter();
   const theme = useAppTheme();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<'invalid-restore' | 'incompatible-restore' | 'operation' | null>(null);
-  const [restored, setRestored] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [contactDenied, setContactDenied] = useState(false);
   const settings = services.settings;
 
   const perform = async (operation: () => Promise<void>) => {
     setBusy(true);
-    setError(null);
-    setRestored(null);
+    setError(false);
     try {
       await operation();
-    } catch (operationError) {
-      setError(
-        operationError instanceof BackupFormatError
-          ? operationError.code === 'BACKUP_INCOMPATIBLE'
-            ? 'incompatible-restore'
-            : 'invalid-restore'
-          : 'operation',
-      );
+    } catch {
+      setError(true);
     } finally {
       setBusy(false);
     }
   };
 
-  const restore = () => perform(async () => {
-    const summary = await services.restoreBackup();
-    if (summary) {
-      setRestored(fr.backup.restored(
-        summary.events,
-        summary.registrations,
-        summary.attendance,
-        summary.blockedPhones,
-      ));
-    }
-  });
-
   if (services.status !== 'ready' || !settings) {
     return <Screen><Text style={{ color: theme.text }}>{fr.common.loading}</Text></Screen>;
   }
 
-  const enabled = settings.backupFolderUri !== null;
-  const permissionRevoked = services.backupStatus.errorCode === 'PERMISSION_REVOKED';
+  const enabled = settings.backupConnectionState === 'connected';
   const lastSuccess = settings.lastSuccessfulBackupAt
     ? new Intl.DateTimeFormat('fr-FR', {
       dateStyle: 'long',
@@ -113,7 +91,7 @@ export default function SettingsScreen() {
       <Text accessibilityRole="header" style={[styles.sectionTitle, { color: theme.text }]}>
         {fr.backup.title}
       </Text>
-      <Text style={{ color: theme.textMuted }}>{fr.backup.privacy}</Text>
+      <Text style={{ color: theme.textMuted }}>{fr.backup.googlePrivacy}</Text>
       <Text style={{ color: theme.textMuted }}>{fr.backup.automaticTiming}</Text>
 
       <View style={[styles.panel, {
@@ -127,39 +105,25 @@ export default function SettingsScreen() {
         <Text style={{ color: theme.textMuted }}>
           {lastSuccess ? fr.backup.lastSuccess(lastSuccess) : fr.backup.noSuccess}
         </Text>
+        {settings.backupAccountEmail ? (
+          <Text style={{ color: theme.textMuted }}>{settings.backupAccountEmail}</Text>
+        ) : null}
       </View>
 
       {error ? (
         <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>
-          {error === 'invalid-restore'
-            ? fr.backup.invalidRestore
-            : error === 'incompatible-restore'
-              ? fr.backup.incompatibleRestore
-              : fr.backup.operationError}
+          {fr.backup.operationError}
         </Text>
-      ) : permissionRevoked ? (
+      ) : settings.backupConnectionState === 'reauthorization_required' ? (
         <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>
-          {fr.backup.permissionRevoked}
+          {fr.backup.reauthorizationRequired}
+        </Text>
+      ) : settings.backupConnectionState === 'conflict' ? (
+        <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>
+          {fr.backup.cloudConflict}
         </Text>
       ) : null}
-      {restored ? <Text accessibilityLiveRegion="polite" selectable style={{ color: theme.success }}>{restored}</Text> : null}
 
-      <AppButton
-        disabled={busy}
-        label={permissionRevoked
-          ? fr.backup.chooseFolderAgain
-          : enabled
-            ? fr.backup.changeFolder
-            : fr.backup.chooseFolder}
-        onPress={() => void perform(async () => {
-          await services.chooseBackupFolder();
-        })}
-      />
-      <AppButton
-        disabled={busy}
-        label={fr.backup.restore}
-        onPress={() => void restore()}
-      />
       {enabled ? (
         <>
           {settings.backupStatus === 'failed' ? (
@@ -177,10 +141,34 @@ export default function SettingsScreen() {
           <AppButton
             disabled={busy}
             label={fr.backup.disable}
-            onPress={() => void perform(services.disableBackup)}
+            onPress={() => void perform(services.disconnectGoogleBackup)}
+            variant="secondary"
+          />
+          <AppButton
+            disabled={busy}
+            label={fr.backup.deleteCloud}
+            onPress={() => Alert.alert(
+              fr.backup.deleteCloudTitle,
+              fr.backup.deleteCloudBody,
+              [
+                { text: fr.common.cancel, style: 'cancel' },
+                {
+                  text: fr.backup.deleteCloudConfirm,
+                  style: 'destructive',
+                  onPress: () => void perform(services.deleteGoogleBackup),
+                },
+              ],
+            )}
+            variant="danger"
           />
         </>
-      ) : null}
+      ) : (
+        <AppButton
+          disabled={busy}
+          label={fr.onboarding.continueWithGoogle}
+          onPress={() => void perform(async () => { await services.connectGoogleBackup(); })}
+        />
+      )}
 
       <View style={styles.links}>
         <AppButton

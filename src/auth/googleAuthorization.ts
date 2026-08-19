@@ -1,9 +1,3 @@
-import {
-  GoogleSignin,
-  isErrorWithCode,
-  statusCodes,
-} from '@react-native-google-signin/google-signin';
-
 const DRIVE_APP_DATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 
 export interface GoogleAccount {
@@ -29,29 +23,51 @@ export interface GoogleAuthorizationError {
   message: string;
 }
 
+interface GoogleSigninApi {
+  configure(input: { scopes: string[]; webClientId: string }): void;
+  hasPlayServices(input: { showPlayServicesUpdateDialog: boolean }): Promise<boolean>;
+  signIn(): Promise<{
+    type: 'cancelled'; data: null;
+  } | {
+    type: 'success'; data: { user: { id: string; email: string } };
+  }>;
+  getTokens(): Promise<{ accessToken: string }>;
+  signOut(): Promise<unknown>;
+  revokeAccess(): Promise<unknown>;
+}
+
+type GoogleModuleLoader = () => Promise<{ GoogleSignin: GoogleSigninApi }>;
+
 function authorizationError(code: GoogleAuthorizationErrorCode): GoogleAuthorizationError {
   return { code, message: 'Google authorization unavailable' };
 }
 
 export function googleAuthorizationErrorCode(error: unknown): GoogleAuthorizationErrorCode {
-  if (isErrorWithCode(error)) {
-    if (error.code === statusCodes.SIGN_IN_CANCELLED) return 'CANCELLED';
-    if (error.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) return 'CONFIGURATION';
+  if (error && typeof error === 'object' && 'code' in error) {
+    if (error.code === 'SIGN_IN_CANCELLED' || error.code === '12501') return 'CANCELLED';
+    if (error.code === 'PLAY_SERVICES_NOT_AVAILABLE' || error.code === '12500') return 'CONFIGURATION';
   }
   if (error instanceof TypeError) return 'OFFLINE';
   return 'REAUTH_REQUIRED';
 }
 
-export function createGoogleAuthorization(webClientId: string): GoogleAuthorization {
+export function createGoogleAuthorization(
+  webClientId: string,
+  loadModule: GoogleModuleLoader = async () => {
+    const loaded = await import('@react-native-google-signin/google-signin');
+    return { GoogleSignin: loaded.GoogleSignin as GoogleSigninApi };
+  },
+): GoogleAuthorization {
   if (!webClientId.trim()) throw authorizationError('CONFIGURATION');
-  GoogleSignin.configure({
-    scopes: [DRIVE_APP_DATA_SCOPE],
-    webClientId,
+  const configured = loadModule().then(({ GoogleSignin }) => {
+    GoogleSignin.configure({ scopes: [DRIVE_APP_DATA_SCOPE], webClientId });
+    return GoogleSignin;
   });
 
   return {
     async signIn() {
       try {
+        const GoogleSignin = await configured;
         await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
         const response = await GoogleSignin.signIn();
         if (response.type === 'cancelled') throw authorizationError('CANCELLED');
@@ -70,6 +86,7 @@ export function createGoogleAuthorization(webClientId: string): GoogleAuthorizat
 
     async getAccessToken() {
       try {
+        const GoogleSignin = await configured;
         const tokens = await GoogleSignin.getTokens();
         if (!tokens.accessToken) throw authorizationError('REAUTH_REQUIRED');
         return tokens.accessToken;
@@ -83,10 +100,12 @@ export function createGoogleAuthorization(webClientId: string): GoogleAuthorizat
     },
 
     async signOut() {
+      const GoogleSignin = await configured;
       await GoogleSignin.signOut();
     },
 
     async revokeAccess() {
+      const GoogleSignin = await configured;
       await GoogleSignin.revokeAccess();
     },
   };

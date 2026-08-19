@@ -72,12 +72,12 @@ Les statuts ci-dessous restent **NON EXÉCUTÉ** jusqu’à ce qu’une personne
 | Statut | Contrôle | Résultat attendu | Preuve |
 | --- | --- | --- | --- |
 | NON EXÉCUTÉ | Fonctionnement en mode avion | En mode avion, créer un événement, inscrire un invité et contrôler son entrée. Tout le parcours local fonctionne. | À renseigner |
-| NON EXÉCUTÉ | Choix Google Drive | Google Drive apparaît comme fournisseur de documents. Choisir un dossier et confirmer l’état « Sauvegarde en attente », puis « Sauvegarde à jour ». | À renseigner |
+| NON EXÉCUTÉ | Connexion Google | Depuis l’onboarding, toucher « Continuer avec Google », choisir le compte personnel et confirmer qu’aucun dossier ni fichier n’est demandé. L’état passe à « Sauvegarde à jour ». | À renseigner |
 | NON EXÉCUTÉ | Drive hors ligne et nouvelle tentative | Couper le réseau avant une écriture. Les données locales restent enregistrées, l’échec est visible, puis « Réessayer » réussit après reconnexion. | À renseigner |
-| NON EXÉCUTÉ | Autorisation de dossier retirée | Retirer l’autorisation persistante ou rendre le dossier inaccessible. PartyPlanner demande de choisir à nouveau le dossier sans bloquer le parcours local. | À renseigner |
+| NON EXÉCUTÉ | Autorisation Google expirée | Révoquer l’accès PartyPlanner depuis le compte Google. Les données locales restent utilisables et l’application propose une reconnexion sans exposer de fichier. | À renseigner |
 | NON EXÉCUTÉ | Tâche en arrière-plan | Modifier des données, mettre l’application en arrière-plan et noter l’heure réelle de la tentative. Ne pas attendre un délai précis, Android contrôle la planification. | À renseigner |
-| NON EXÉCUTÉ | Restauration invalide | Choisir un fichier corrompu ou incompatible. Une raison concrète apparaît et toutes les données locales précédentes restent présentes. | À renseigner |
-| NON EXÉCUTÉ | Installation vidée puis restauration | Sauvegarder, effacer les données de l’application ou réinstaller, refaire la configuration minimale et restaurer le fichier. Vérifier les événements, inscriptions, arrivées, blocages et réglages. | À renseigner |
+| NON EXÉCUTÉ | Conflit de données locales | Créer des données locales avant de connecter un compte contenant déjà une sauvegarde. L’application refuse d’écraser l’un ou l’autre jeu de données et explique le conflit. | À renseigner |
+| NON EXÉCUTÉ | Installation vidée puis restauration | Sauvegarder, effacer les données de l’application ou réinstaller, puis connecter le même compte Google pendant l’onboarding. Vérifier que les événements, inscriptions, arrivées, blocages et réglages sont restaurés automatiquement. | À renseigner |
 
 ## Affichage, TalkBack et navigation
 

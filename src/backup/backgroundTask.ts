@@ -11,6 +11,10 @@ import { createPartyPlannerRepository } from '@/db/repositories';
 import { documentTreeDestination } from '../../modules/partyplanner-document-tree';
 
 import { BackupService } from './backupService';
+import { createGoogleAuthorization } from '@/auth/googleAuthorization';
+import { createDriveAppDataClient } from './driveAppData';
+import { createCloudBackupDestination } from './cloudDestination';
+import { GoogleBackupService } from './googleBackupService';
 
 export const PARTYPLANNER_BACKUP_TASK = 'partyplanner-opportunistic-backup';
 
@@ -22,7 +26,28 @@ if (!TaskManager.isTaskDefined(PARTYPLANNER_BACKUP_TASK)) {
       const repository = createPartyPlannerRepository(database);
       const settings = await repository.getSettings();
       if (
+        settings.backupConnectionState === 'connected'
+        && settings.backupInstallationId
+        && ['pending', 'failed'].includes(settings.backupStatus)
+      ) {
+        const authorization = createGoogleAuthorization(
+          process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '',
+        );
+        const service = new GoogleBackupService({
+          repository,
+          destination: createCloudBackupDestination(createDriveAppDataClient(
+            () => authorization.getAccessToken(),
+          )),
+          installationId: settings.backupInstallationId,
+        });
+        await service.flush();
+        return (await repository.getSettings()).backupStatus === 'failed'
+          ? BackgroundTaskResult.Failed
+          : BackgroundTaskResult.Success;
+      }
+      if (
         !settings.backupFolderUri
+        || settings.backupFolderUri === 'google-drive-appdata'
         || !['pending', 'failed'].includes(settings.backupStatus)
       ) return BackgroundTaskResult.Success;
 

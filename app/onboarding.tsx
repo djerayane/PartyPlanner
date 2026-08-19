@@ -10,6 +10,7 @@ import { fr } from '@/copy/fr';
 import type { CountryCode } from '@/domain/phone';
 import { ProgressDots } from '@/onboarding/ProgressDots';
 import { useAppServices } from '@/state/appServices';
+import type { RecoveryResult } from '@/backup/recovery';
 import { useAppTheme } from '@/theme/tokens';
 
 const countries: { code: CountryCode; label: string }[] = [
@@ -32,6 +33,7 @@ export default function OnboardingScreen() {
   const [contactLookupEnabled, setContactLookupEnabled] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(false);
+  const [recovery, setRecovery] = useState<RecoveryResult | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -72,6 +74,27 @@ export default function OnboardingScreen() {
     setContactLookupEnabled(false);
     setContactState('denied');
     setStep(3);
+  };
+
+  const connectGoogle = async () => {
+    setSubmitting(true);
+    setError(false);
+    try {
+      const result = await services.connectGoogleBackup();
+      if (!mountedRef.current) return;
+      setRecovery(result);
+      if (result.kind === 'local_conflict') {
+        setSubmitting(false);
+        return;
+      }
+      await services.completeOnboarding({ defaultCountry: country, contactLookupEnabled });
+      if (mountedRef.current) router.replace('/');
+    } catch {
+      if (mountedRef.current) {
+        setSubmitting(false);
+        setError(true);
+      }
+    }
   };
 
   return (
@@ -180,11 +203,27 @@ export default function OnboardingScreen() {
               {fr.onboarding.saveError}
             </Text>
           ) : null}
+          {recovery?.kind === 'restored' ? (
+            <Text accessibilityLiveRegion="polite" style={[styles.feedback, { color: theme.success }]}>
+              {fr.onboarding.backupRestored}
+            </Text>
+          ) : null}
+          {recovery?.kind === 'local_conflict' ? (
+            <Text accessibilityRole="alert" style={[styles.feedback, { color: theme.danger }]}>
+              {fr.onboarding.backupConflict}
+            </Text>
+          ) : null}
           <View style={styles.actions}>
+            <AppButton
+              disabled={submitting}
+              label={fr.onboarding.continueWithGoogle}
+              onPress={() => void connectGoogle()}
+            />
             <AppButton
               disabled={submitting}
               label={fr.onboarding.configureBackupLater}
               onPress={() => void finish()}
+              variant="quiet"
             />
             <AppButton label={fr.onboarding.back} onPress={() => setStep(2)} variant="quiet" />
           </View>

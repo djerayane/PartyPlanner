@@ -6,11 +6,6 @@ import CheckInScreen from '../../app/events/[eventId]/scan';
 import RegisterGuestScreen from '../../app/events/[eventId]/register';
 import RegistrationDetailsScreen from '../../app/registrations/[registrationId]';
 import SettingsScreen from '../../app/settings/index';
-import type {
-  BackupDestination,
-  RecoveryFile,
-  RestoreFile,
-} from '@/backup/destination';
 import { createExpoContactDirectory } from '@/contacts/contactDirectory';
 import type { CreateRegistrationInput, RegistrationRecord } from '@/domain/types';
 import { renderInvitationImage } from '@/sharing/invitation';
@@ -124,23 +119,6 @@ class RetryRegistrationRepository extends TestRepository {
     if (this.attempts === 1) throw new Error('database unavailable');
     return super.createRegistration(input);
   }
-}
-
-class ErrorDestination implements BackupDestination {
-  accessGranted = true;
-  restoreContent = '';
-  restoreFile: RestoreFile | null = null;
-
-  async chooseTree() { return 'content://drive/new-partyplanner'; }
-  async listPersistedTreeUris() { return []; }
-  async releaseTree() {}
-  async hasAccess() { return this.accessGranted; }
-  async writeAtomic() {}
-  async listRecoveryFiles(): Promise<RecoveryFile[]> { return []; }
-  async listLatestFiles(): Promise<RecoveryFile[]> { return []; }
-  async deleteFile() {}
-  async readFile() { return this.restoreContent; }
-  async chooseRestoreFile() { return this.restoreFile; }
 }
 
 beforeEach(() => {
@@ -327,61 +305,45 @@ test('keeps registration usable after contact denial and opens Android settings'
   expect(Linking.openSettings).toHaveBeenCalledTimes(1);
 });
 
-test('explains revoked backup permission and offers folder re-selection', async () => {
+test('explains when Google authorization must be renewed', async () => {
   const repository = new TestRepository({
     settings: {
       ...completedSettings,
-      backupFolderUri: 'content://drive/partyplanner',
-      backupStatus: 'pending',
+      backupAccountEmail: 'organisateur@gmail.com',
+      backupConnectionState: 'reauthorization_required',
+      backupStatus: 'failed',
     },
   });
-  const destination = new ErrorDestination();
-  destination.accessGranted = false;
   const view = render(
-    <AppServicesProvider
-      backupDestination={destination}
-      initialize={async () => repository}>
+    <AppServicesProvider initialize={async () => repository}>
       <SettingsScreen />
     </AppServicesProvider>,
   );
 
-  fireEvent.press(await view.findByRole('button', { name: 'Sauvegarder maintenant' }));
-
   expect(await view.findByRole('alert')).toHaveTextContent(
-    /L’accès au dossier de sauvegarde a été retiré\./,
+    /Reconnectez votre compte Google/,
   );
-  expect(view.getByRole('button', { name: 'Choisir à nouveau le dossier' })).toBeTruthy();
   expect(repository.events).toEqual([]);
 });
 
-test('reports an invalid restore while preserving all local data', async () => {
+test('reports a cloud conflict while preserving all local data', async () => {
   const localEvent = makeEvent({ id: 'local-event', name: 'Événement local' });
   const repository = new TestRepository({
     events: [localEvent],
     settings: {
       ...completedSettings,
-      backupFolderUri: 'content://drive/partyplanner',
-      backupStatus: 'up_to_date',
+      backupConnectionState: 'conflict',
+      backupStatus: 'failed',
     },
   });
-  const destination = new ErrorDestination();
-  destination.restoreFile = {
-    name: 'sauvegarde-invalide.json',
-    uri: 'content://drive/sauvegarde-invalide',
-  };
-  destination.restoreContent = '{ contenu invalide';
   const view = render(
-    <AppServicesProvider
-      backupDestination={destination}
-      initialize={async () => repository}>
+    <AppServicesProvider initialize={async () => repository}>
       <SettingsScreen />
     </AppServicesProvider>,
   );
 
-  fireEvent.press(await view.findByRole('button', { name: 'Restaurer' }));
-
   expect(await view.findByRole('alert')).toHaveTextContent(
-    'Ce fichier de sauvegarde est invalide. Les données locales sont inchangées.',
+    'Une sauvegarde plus récente existe. Aucune donnée n’a été remplacée.',
   );
   expect(repository.events).toEqual([localEvent]);
 });
