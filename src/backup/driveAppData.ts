@@ -1,5 +1,6 @@
 const FILES_URL = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files';
+const UPLOAD_FIELDS = 'id,name,modifiedTime,version';
 
 export type DriveErrorCode =
   | 'OFFLINE'
@@ -121,6 +122,7 @@ export function createDriveAppDataClient(
       if (name) params.set('q', `name = '${name.replaceAll("'", "\\'")}'`);
       const response = await request(`${FILES_URL}?${params}`);
       const value = await response.json() as { files?: unknown };
+      if (value.files === undefined) return [];
       if (!Array.isArray(value.files)) throw driveError('INVALID_RESPONSE');
       return value.files.map(file);
     },
@@ -129,10 +131,12 @@ export function createDriveAppDataClient(
       return { content: await response.text(), revision: response.headers.get('etag') };
     },
     async create(name, content, appProperties) {
-      return upload(`${UPLOAD_URL}?uploadType=multipart`, 'POST', name, content, appProperties, null);
+      const params = new URLSearchParams({ uploadType: 'multipart', fields: UPLOAD_FIELDS });
+      return upload(`${UPLOAD_URL}?${params}`, 'POST', name, content, appProperties, null);
     },
     async update(fileId, content, expectedRevision, appProperties) {
-      return upload(`${UPLOAD_URL}/${encodeURIComponent(fileId)}?uploadType=multipart`, 'PATCH', null, content, appProperties, expectedRevision);
+      const params = new URLSearchParams({ uploadType: 'multipart', fields: UPLOAD_FIELDS });
+      return upload(`${UPLOAD_URL}/${encodeURIComponent(fileId)}?${params}`, 'PATCH', null, content, appProperties, expectedRevision);
     },
     async remove(fileId) {
       await request(`${FILES_URL}/${encodeURIComponent(fileId)}`, { method: 'DELETE' });

@@ -56,6 +56,23 @@ it('requests only hidden Drive app-data access and returns account identity', as
   });
 });
 
+it('shares one native token request across concurrent Drive operations', async () => {
+  let resolveTokens!: (tokens: { accessToken: string; idToken: string }) => void;
+  mockGoogleSignin.getTokens.mockImplementation(() => new Promise((resolve) => {
+    resolveTokens = resolve;
+  }));
+  const authorization = createGoogleAuthorization('web-client-id', loadModule);
+
+  const first = authorization.getAccessToken();
+  const second = authorization.getAccessToken();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  expect(mockGoogleSignin.getTokens).toHaveBeenCalledTimes(1);
+  resolveTokens({ accessToken: 'shared-token', idToken: 'identity-token' });
+  await expect(Promise.all([first, second])).resolves.toEqual(['shared-token', 'shared-token']);
+});
+
 it('maps cancellation and missing configuration without exposing native details', async () => {
   mockGoogleSignin.signIn.mockResolvedValue({ type: 'cancelled', data: null });
   const authorization = createGoogleAuthorization('web-client-id', loadModule);

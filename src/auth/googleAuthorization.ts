@@ -63,6 +63,7 @@ export function createGoogleAuthorization(
     GoogleSignin.configure({ scopes: [DRIVE_APP_DATA_SCOPE], webClientId });
     return GoogleSignin;
   });
+  let tokenRequest: Promise<string> | null = null;
 
   return {
     async signIn() {
@@ -85,18 +86,24 @@ export function createGoogleAuthorization(
     },
 
     async getAccessToken() {
-      try {
-        const GoogleSignin = await configured;
-        const tokens = await GoogleSignin.getTokens();
-        if (!tokens.accessToken) throw authorizationError('REAUTH_REQUIRED');
-        return tokens.accessToken;
-      } catch (error) {
-        if (error && typeof error === 'object' && 'code' in error
-          && ['CANCELLED', 'OFFLINE', 'REAUTH_REQUIRED', 'CONFIGURATION'].includes(String(error.code))) {
-          throw error;
+      if (tokenRequest) return tokenRequest;
+      tokenRequest = (async () => {
+        try {
+          const GoogleSignin = await configured;
+          const tokens = await GoogleSignin.getTokens();
+          if (!tokens.accessToken) throw authorizationError('REAUTH_REQUIRED');
+          return tokens.accessToken;
+        } catch (error) {
+          if (error && typeof error === 'object' && 'code' in error
+            && ['CANCELLED', 'OFFLINE', 'REAUTH_REQUIRED', 'CONFIGURATION'].includes(String(error.code))) {
+            throw error;
+          }
+          throw authorizationError(googleAuthorizationErrorCode(error));
+        } finally {
+          tokenRequest = null;
         }
-        throw authorizationError(googleAuthorizationErrorCode(error));
-      }
+      })();
+      return tokenRequest;
     },
 
     async signOut() {

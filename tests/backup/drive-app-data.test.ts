@@ -25,6 +25,15 @@ it('lists and downloads only hidden app-data files', async () => {
   expect(fetcher.mock.calls[0][1].headers.Authorization).toBe('Bearer token');
 });
 
+it('treats an omitted files field as an empty app-data folder', async () => {
+  const client = createDriveAppDataClient(
+    async () => 'token',
+    jest.fn().mockResolvedValue(response({})),
+  );
+
+  await expect(client.list()).resolves.toEqual([]);
+});
+
 it('creates multipart content and conditionally updates an existing file', async () => {
   const fetcher = jest.fn()
     .mockResolvedValueOnce(response({ id: '1', name: 'a', modifiedTime: '2026-08-19T10:00:00Z', version: '1' }, 200, { etag: 'etag-1' }))
@@ -35,6 +44,8 @@ it('creates multipart content and conditionally updates an existing file', async
   await client.update('1', '{"x":1}', 'etag-1', { generation: '2' });
 
   expect(fetcher.mock.calls[0][1].body).toContain('"parents":["appDataFolder"]');
+  expect(fetcher.mock.calls[0][0]).toContain('fields=id%2Cname%2CmodifiedTime%2Cversion');
+  expect(fetcher.mock.calls[1][0]).toContain('fields=id%2Cname%2CmodifiedTime%2Cversion');
   expect(fetcher.mock.calls[1][1].headers['If-Match']).toBe('etag-1');
 });
 
