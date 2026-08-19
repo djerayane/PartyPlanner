@@ -12,6 +12,13 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ replace: mockReplace }),
 }));
 
+jest.mock('@expo/ui/community/datetime-picker', () => ({
+  DateTimePicker: ({ mode, ...props }: { mode: string }) => jest.requireActual('react').createElement(
+    jest.requireActual('react-native').View,
+    { testID: `${mode}-picker`, ...props },
+  ),
+}));
+
 beforeEach(() => mockReplace.mockClear());
 
 function renderForm(repository = new TestRepository()) {
@@ -33,13 +40,29 @@ function field(view: ReturnType<typeof render>, label: string) {
   return input;
 }
 
+function selectDateTime(view: ReturnType<typeof render>, value = new Date(2026, 8, 12, 18, 30)) {
+  fireEvent.press(view.getByRole('button', { name: 'Choisir la date et l’heure' }));
+  fireEvent(
+    view.getByTestId('date-picker'),
+    'valueChange',
+    { nativeEvent: { timestamp: 0, utcOffset: 0 } },
+    value,
+  );
+  fireEvent(
+    view.getByTestId('time-picker'),
+    'valueChange',
+    { nativeEvent: { timestamp: 0, utcOffset: 0 } },
+    value,
+  );
+}
+
 it('labels every event field and accepts a blank capacity', async () => {
   const repository = new TestRepository();
   const view = renderForm(repository);
 
   await view.findByText("Nom de l'événement");
   fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
-  fireEvent.changeText(field(view, 'Date et heure'), '2026-09-12T18:30:00.000Z');
+  selectDateTime(view);
   fireEvent.changeText(field(view, 'Lieu facultatif'), 'Place du village');
   expect(field(view, 'Capacité maximale facultative').props.accessibilityLabel).toBe(
     'Capacité maximale facultative',
@@ -54,14 +77,13 @@ it('labels every event field and accepts a blank capacity', async () => {
   });
 });
 
-it('accepts a simple French local date and stores the corresponding instant', async () => {
+it('selects a native local date and stores the corresponding instant', async () => {
   const repository = new TestRepository();
   const view = renderForm(repository);
 
   await view.findByText("Nom de l'événement");
-  expect(field(view, 'Date et heure').props.placeholder).toBe('12/09/2026 18:30');
   fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
-  fireEvent.changeText(field(view, 'Date et heure'), '12/09/2026 18:30');
+  selectDateTime(view);
   fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
 
   await waitFor(() => expect(repository.events).toHaveLength(1));
@@ -76,7 +98,7 @@ it.each(['0', '-2', '2,5', '9007199254740992'])(
 
   await view.findByText("Nom de l'événement");
   fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
-  fireEvent.changeText(field(view, 'Date et heure'), '2026-09-12T18:30:00.000Z');
+  selectDateTime(view);
   fireEvent.changeText(field(view, 'Capacité maximale facultative'), capacity);
   fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
 
@@ -95,7 +117,7 @@ it.each([
 
   await view.findByText("Nom de l'événement");
   fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
-  fireEvent.changeText(field(view, 'Date et heure'), '2026-09-12T18:30:00.000Z');
+  selectDateTime(view);
   fireEvent.changeText(field(view, 'Capacité maximale facultative'), capacity);
   fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
 
@@ -110,7 +132,7 @@ it('keeps all input values when persistence fails', async () => {
 
   await view.findByText("Nom de l'événement");
   fireEvent.changeText(field(view, "Nom de l'événement"), 'Soirée des voisins');
-  fireEvent.changeText(field(view, 'Date et heure'), '2026-10-01T19:00:00.000Z');
+  selectDateTime(view, new Date(2026, 9, 1, 19, 0));
   fireEvent.changeText(field(view, 'Lieu facultatif'), 'Cour intérieure');
   fireEvent.changeText(field(view, 'Capacité maximale facultative'), '24');
   fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));

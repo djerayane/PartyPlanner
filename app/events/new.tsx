@@ -5,31 +5,20 @@ import { CalendarPlus } from 'phosphor-react-native';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
+import { EventDateTimeField } from '@/components/EventDateTimeField';
 import { AppTextField } from '@/components/AppTextField';
 import { Screen } from '@/components/Screen';
 import { fr } from '@/copy/fr';
 import { refreshAppData, useAppServices } from '@/state/appServices';
 import { useAppTheme } from '@/theme/tokens';
 
-type FieldErrors = Partial<Record<'name' | 'startsAt' | 'capacity', string>>;
+type FieldErrors = Partial<Record<'name' | 'capacity', string>>;
 
-function parseLocalDateTime(value: string): Date | null {
-  const match = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})$/.exec(value);
-  if (match) {
-    const [, day, month, year, hour, minute] = match.map(Number);
-    const date = new Date(year, month - 1, day, hour, minute);
-    if (
-      date.getFullYear() === year
-      && date.getMonth() === month - 1
-      && date.getDate() === day
-      && date.getHours() === hour
-      && date.getMinutes() === minute
-    ) return date;
-    return null;
-  }
-  // Keep accepting ISO values imported from older drafts, without asking users to type them.
-  const legacy = new Date(value);
-  return Number.isNaN(legacy.getTime()) ? null : legacy;
+export function defaultEventStart(nowIso: string): Date {
+  const result = new Date(nowIso);
+  result.setMinutes(0, 0, 0);
+  result.setHours(result.getHours() + 1);
+  return result;
 }
 
 export default function EventCreateScreen() {
@@ -38,7 +27,8 @@ export default function EventCreateScreen() {
   const theme = useAppTheme();
   const mountedRef = useRef(true);
   const [name, setName] = useState('');
-  const [startsAt, setStartsAt] = useState('');
+  const [minimumDate] = useState(() => new Date(services.now()));
+  const [startsAt, setStartsAt] = useState(() => defaultEventStart(services.now()));
   const [location, setLocation] = useState('');
   const [capacity, setCapacity] = useState('');
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -55,15 +45,9 @@ export default function EventCreateScreen() {
   const submit = async () => {
     const nextErrors: FieldErrors = {};
     const trimmedName = name.trim();
-    const trimmedDate = startsAt.trim();
     const trimmedCapacity = capacity.trim();
-    const parsedDate = trimmedDate ? parseLocalDateTime(trimmedDate) : null;
     let parsedCapacity: number | null = null;
     if (!trimmedName) nextErrors.name = fr.eventForm.nameRequired;
-    if (!trimmedDate) nextErrors.startsAt = fr.eventForm.dateRequired;
-    else if (!parsedDate) {
-      nextErrors.startsAt = fr.eventForm.dateInvalid;
-    }
     if (trimmedCapacity) {
       const numericCapacity = Number(trimmedCapacity);
       if (
@@ -86,7 +70,7 @@ export default function EventCreateScreen() {
       const event = await services.repository.createEvent({
         id: services.createId(),
         name: trimmedName,
-        startsAt: parsedDate!.toISOString(),
+        startsAt: startsAt.toISOString(),
         location: location.trim() || null,
         capacity: parsedCapacity,
         status: 'upcoming',
@@ -121,14 +105,11 @@ export default function EventCreateScreen() {
         value={name}
       />
       {errors.name ? <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>{errors.name}</Text> : null}
-      <AppTextField
-        autoCapitalize="none"
-        label={fr.eventForm.dateTime}
-        onChangeText={setStartsAt}
-        placeholder={fr.eventForm.dateTimePlaceholder}
+      <EventDateTimeField
+        minimumDate={minimumDate}
+        onChange={setStartsAt}
         value={startsAt}
       />
-      {errors.startsAt ? <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>{errors.startsAt}</Text> : null}
       <AppTextField
         label={fr.eventForm.location}
         onChangeText={setLocation}

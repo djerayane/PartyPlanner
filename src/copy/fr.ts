@@ -7,6 +7,8 @@ export const fr = {
   },
   common: {
     cancel: 'Annuler',
+    confirm: 'Confirmer',
+    continue: 'Continuer',
     loading: 'Chargement en cours',
     loadingEvent: 'Chargement de l’événement',
     loadingRegistration: 'Chargement de l’inscription',
@@ -66,6 +68,7 @@ export const fr = {
   eventForm: {
     name: "Nom de l'événement",
     dateTime: 'Date et heure',
+    chooseDateTime: 'Choisir la date et l’heure',
     dateTimePlaceholder: '12/09/2026 18:30',
     location: 'Lieu facultatif',
     capacity: 'Capacité maximale facultative',
