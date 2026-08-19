@@ -46,7 +46,7 @@ export interface AppServices {
   now(): string;
   createId(): string;
   retryInitialization(): void;
-  completeOnboarding(input: { defaultCountry: string }): Promise<void>;
+  completeOnboarding(input: { defaultCountry: string; contactLookupEnabled: boolean }): Promise<void>;
   updateSettings(input: UpdateSettingsInput): Promise<AppSettings>;
   backupStatus: BackupServiceStatus;
   chooseBackupFolder(): Promise<boolean>;
@@ -227,10 +227,13 @@ export function AppServicesProvider({
     return updatedSettings;
   }, []);
 
-  const completeOnboarding = useCallback(async ({ defaultCountry }: { defaultCountry: string }) => {
+  const completeOnboarding = useCallback(async ({
+    defaultCountry,
+    contactLookupEnabled,
+  }: { defaultCountry: string; contactLookupEnabled: boolean }) => {
     await updateSettings({
       defaultCountry,
-      contactLookupEnabled: false,
+      contactLookupEnabled,
       invitationMessageTemplate: fr.onboarding.defaultInvitationTemplate,
       blockExplanationMessageTemplate: fr.onboarding.defaultBlockExplanationTemplate,
     });

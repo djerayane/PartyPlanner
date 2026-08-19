@@ -1,11 +1,14 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
+import { AddressBook, CloudCheck, Confetti, GlobeHemisphereWest } from 'phosphor-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
 import { Screen } from '@/components/Screen';
+import { createExpoContactDirectory } from '@/contacts/contactDirectory';
 import { fr } from '@/copy/fr';
 import type { CountryCode } from '@/domain/phone';
+import { ProgressDots } from '@/onboarding/ProgressDots';
 import { useAppServices } from '@/state/appServices';
 import { useAppTheme } from '@/theme/tokens';
 
@@ -16,18 +19,19 @@ const countries: { code: CountryCode; label: string }[] = [
   { code: 'LU', label: 'Luxembourg, indicatif +352' },
 ];
 
+type ContactState = 'idle' | 'requesting' | 'granted' | 'denied';
+
 export default function OnboardingScreen() {
   const router = useRouter();
   const services = useAppServices();
   const theme = useAppTheme();
   const mountedRef = useRef(true);
-  const [contactsDeferred, setContactsDeferred] = useState(false);
-  const [backupDeferred, setBackupDeferred] = useState(false);
-  const [backupEnabled, setBackupEnabled] = useState(false);
-  const [backupError, setBackupError] = useState(false);
+  const [step, setStep] = useState(0);
+  const [country, setCountry] = useState<CountryCode>('FR');
+  const [contactState, setContactState] = useState<ContactState>('idle');
+  const [contactLookupEnabled, setContactLookupEnabled] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(false);
-  const [country, setCountry] = useState<CountryCode>('FR');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -40,7 +44,7 @@ export default function OnboardingScreen() {
     setSubmitting(true);
     setError(false);
     try {
-      await services.completeOnboarding({ defaultCountry: country });
+      await services.completeOnboarding({ defaultCountry: country, contactLookupEnabled });
       if (mountedRef.current) router.replace('/');
     } catch {
       if (mountedRef.current) {
@@ -50,108 +54,162 @@ export default function OnboardingScreen() {
     }
   };
 
-  const chooseBackupFolder = async () => {
-    setBackupError(false);
-    try {
-      const chosen = await services.chooseBackupFolder();
-      if (chosen && mountedRef.current) {
-        setBackupEnabled(true);
-        setBackupDeferred(true);
-      }
-    } catch {
-      if (mountedRef.current) setBackupError(true);
-    }
+  const requestContacts = async () => {
+    setContactState('requesting');
+    const directory = createExpoContactDirectory(country);
+    const permission = await directory.requestAccess().catch(() => 'denied' as const);
+    if (!mountedRef.current) return;
+    const granted = permission === 'granted';
+    setContactLookupEnabled(granted);
+    setContactState(granted ? 'granted' : 'denied');
   };
 
   if (services.status === 'loading') {
     return <Screen><Text style={{ color: theme.text }}>{fr.common.loading}</Text></Screen>;
   }
 
+  const advanceWithoutContacts = () => {
+    setContactLookupEnabled(false);
+    setContactState('denied');
+    setStep(3);
+  };
+
   return (
     <Screen scroll style={styles.content}>
-      <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
-        {fr.onboarding.title}
-      </Text>
-      <Text style={{ color: theme.textMuted }}>{fr.onboarding.intro}</Text>
+      <ProgressDots current={step} total={4} />
 
-      <View style={styles.section}>
-        <Text style={[styles.heading, { color: theme.text }]}>{fr.onboarding.countryLabel}</Text>
-        {countries.map((option) => {
-          const selected = country === option.code;
-          return (
-            <Pressable
-              accessibilityLabel={option.label}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: selected }}
-              key={option.code}
-              onPress={() => setCountry(option.code)}
-              style={[styles.choice, {
-                backgroundColor: theme.surface,
-                borderColor: selected ? theme.accent : theme.border,
-                borderRadius: theme.radii.control,
-              }]}>
-              <View style={[styles.radio, { borderColor: selected ? theme.accent : theme.border }]}>
-                {selected ? <View style={[styles.radioCenter, { backgroundColor: theme.accent }]} /> : null}
-              </View>
-              <Text style={{ color: theme.text }}>{option.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      <View style={styles.section}>
-        <Text style={[styles.heading, { color: theme.text }]}>{fr.onboarding.contactsTitle}</Text>
-        <Text style={{ color: theme.textMuted }}>{fr.onboarding.contactsExplanation}</Text>
-        {contactsDeferred ? (
-          <Text style={{ color: theme.success }}>{fr.onboarding.contactsDeferred}</Text>
-        ) : (
-          <AppButton label={fr.onboarding.deferContacts} onPress={() => setContactsDeferred(true)} />
-        )}
-      </View>
-
-      <View style={styles.section}>
-        <Text style={[styles.heading, { color: theme.text }]}>{fr.onboarding.backupTitle}</Text>
-        <Text style={{ color: theme.textMuted }}>{fr.onboarding.backupExplanation}</Text>
-        {backupDeferred ? (
-          <Text style={{ color: theme.success }}>
-            {backupEnabled ? fr.backup.pending : fr.onboarding.backupDeferred}
+      {step === 0 ? (
+        <View style={styles.step}>
+          <StepIcon><Confetti color={theme.accent} size={38} weight="duotone" /></StepIcon>
+          <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
+            {fr.onboarding.welcomeTitle}
           </Text>
-        ) : (
-          <>
-            <AppButton
-              label={fr.onboarding.chooseBackupFolder}
-              onPress={() => void chooseBackupFolder()}
-            />
-            <AppButton label={fr.onboarding.deferBackup} onPress={() => setBackupDeferred(true)} />
-          </>
-        )}
-        {backupError ? (
-          <Text accessibilityRole="alert" style={{ color: theme.danger }}>
-            {fr.backup.operationError}
-          </Text>
-        ) : null}
-      </View>
-
-      {error ? (
-        <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>
-          {fr.onboarding.saveError}
-        </Text>
+          <Text style={[styles.body, { color: theme.textMuted }]}>{fr.onboarding.welcomeBody}</Text>
+          <View style={styles.actions}>
+            <AppButton label={fr.onboarding.start} onPress={() => setStep(1)} />
+          </View>
+        </View>
       ) : null}
-      <AppButton
-        disabled={!contactsDeferred || !backupDeferred || submitting}
-        label={fr.onboarding.finish}
-        onPress={() => void finish()}
-      />
+
+      {step === 1 ? (
+        <View style={styles.step}>
+          <StepIcon><GlobeHemisphereWest color={theme.accent} size={38} weight="duotone" /></StepIcon>
+          <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
+            {fr.onboarding.countryTitle}
+          </Text>
+          <Text style={[styles.body, { color: theme.textMuted }]}>{fr.onboarding.countryBody}</Text>
+          <View accessibilityRole="radiogroup" style={styles.choices}>
+            {countries.map((option) => {
+              const selected = country === option.code;
+              return (
+                <Pressable
+                  accessibilityLabel={option.label}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  key={option.code}
+                  onPress={() => setCountry(option.code)}
+                  style={({ pressed }) => [styles.choice, {
+                    backgroundColor: selected ? theme.accentSoft : theme.surface,
+                    borderColor: selected ? theme.accent : theme.border,
+                    borderRadius: theme.radii.control,
+                    opacity: pressed ? 0.82 : 1,
+                  }]}>
+                  <View style={[styles.radio, { borderColor: selected ? theme.accent : theme.border }]}>
+                    {selected ? <View style={[styles.radioCenter, { backgroundColor: theme.accent }]} /> : null}
+                  </View>
+                  <Text style={[styles.choiceText, { color: theme.text }]}>{option.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.actions}>
+            <AppButton label={fr.common.continue} onPress={() => setStep(2)} />
+            <AppButton label={fr.onboarding.back} onPress={() => setStep(0)} variant="quiet" />
+          </View>
+        </View>
+      ) : null}
+
+      {step === 2 ? (
+        <View style={styles.step}>
+          <StepIcon><AddressBook color={theme.accent} size={38} weight="duotone" /></StepIcon>
+          <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
+            {fr.onboarding.contactsStepTitle}
+          </Text>
+          <Text style={[styles.body, { color: theme.textMuted }]}>{fr.onboarding.contactsStepBody}</Text>
+          {contactState === 'granted' ? (
+            <Text accessibilityLiveRegion="polite" style={[styles.feedback, { color: theme.success }]}>
+              {fr.onboarding.contactsGranted}
+            </Text>
+          ) : null}
+          {contactState === 'denied' ? (
+            <Text accessibilityLiveRegion="polite" style={[styles.feedback, { color: theme.textMuted }]}>
+              {fr.onboarding.contactsDenied}
+            </Text>
+          ) : null}
+          <View style={styles.actions}>
+            {contactState === 'idle' || contactState === 'requesting' ? (
+              <>
+                <AppButton
+                  disabled={contactState === 'requesting'}
+                  label={fr.onboarding.allowContacts}
+                  onPress={() => void requestContacts()}
+                />
+                <AppButton
+                  label={fr.onboarding.continueWithoutContacts}
+                  onPress={advanceWithoutContacts}
+                  variant="quiet"
+                />
+              </>
+            ) : (
+              <AppButton label={fr.common.continue} onPress={() => setStep(3)} />
+            )}
+            <AppButton label={fr.onboarding.back} onPress={() => setStep(1)} variant="quiet" />
+          </View>
+        </View>
+      ) : null}
+
+      {step === 3 ? (
+        <View style={styles.step}>
+          <StepIcon><CloudCheck color={theme.accent} size={38} weight="duotone" /></StepIcon>
+          <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
+            {fr.onboarding.backupStepTitle}
+          </Text>
+          <Text style={[styles.body, { color: theme.textMuted }]}>{fr.onboarding.backupStepBody}</Text>
+          {error ? (
+            <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>
+              {fr.onboarding.saveError}
+            </Text>
+          ) : null}
+          <View style={styles.actions}>
+            <AppButton
+              disabled={submitting}
+              label={fr.onboarding.configureBackupLater}
+              onPress={() => void finish()}
+            />
+            <AppButton label={fr.onboarding.back} onPress={() => setStep(2)} variant="quiet" />
+          </View>
+        </View>
+      ) : null}
     </Screen>
   );
 }
 
+function StepIcon({ children }: { children: React.ReactNode }) {
+  const theme = useAppTheme();
+  return <View style={[styles.icon, { backgroundColor: theme.accentSoft }]}>{children}</View>;
+}
+
 const styles = StyleSheet.create({
-  content: { gap: 24 },
-  title: { fontSize: 28, fontWeight: '800' },
-  section: { gap: 12 },
-  heading: { fontSize: 18, fontWeight: '700' },
-  choice: { alignItems: 'center', borderWidth: 2, flexDirection: 'row', gap: 12, minHeight: 48, padding: 12 },
-  radio: { alignItems: 'center', borderRadius: 10, borderWidth: 2, height: 20, justifyContent: 'center', width: 20 },
-  radioCenter: { borderRadius: 5, height: 10, width: 10 },
+  actions: { gap: 10, marginTop: 'auto', paddingTop: 28 },
+  body: { fontSize: 18, lineHeight: 27, maxWidth: 520 },
+  choice: { alignItems: 'center', borderWidth: 2, flexDirection: 'row', gap: 14, minHeight: 64, padding: 14 },
+  choiceText: { flex: 1, fontSize: 17, fontWeight: '700' },
+  choices: { gap: 10 },
+  content: { gap: 30 },
+  feedback: { fontSize: 16, fontWeight: '700', lineHeight: 23 },
+  icon: { alignItems: 'center', borderRadius: 22, height: 72, justifyContent: 'center', width: 72 },
+  radio: { alignItems: 'center', borderRadius: 12, borderWidth: 2, height: 24, justifyContent: 'center', width: 24 },
+  radioCenter: { borderRadius: 6, height: 12, width: 12 },
+  step: { flex: 1, gap: 18 },
+  title: { fontSize: 34, fontWeight: '900', letterSpacing: -0.8, lineHeight: 39, maxWidth: 620 },
 });
