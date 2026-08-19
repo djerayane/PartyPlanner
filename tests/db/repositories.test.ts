@@ -974,6 +974,42 @@ describe('PartyPlannerRepository transactions', () => {
 });
 
 describe('PartyPlannerRepository persistence', () => {
+  test('keeps the app database usable after an exclusive transaction', async () => {
+    let nativeConnectionClosed = false;
+    const nativeDatabase = {
+      execAsync: async () => {
+        if (nativeConnectionClosed) throw new Error('native database is closed');
+      },
+      runAsync: async () => {
+        if (nativeConnectionClosed) throw new Error('native database is closed');
+        return { changes: 1, lastInsertRowId: 0 };
+      },
+      getFirstAsync: async () => {
+        if (nativeConnectionClosed) throw new Error('native database is closed');
+        return { value: 1 };
+      },
+      getAllAsync: async () => [],
+      closeAsync: async () => {
+        nativeConnectionClosed = true;
+      },
+    };
+    const { openDatabaseAsync } = jest.requireMock('expo-sqlite') as {
+      openDatabaseAsync: jest.Mock;
+    };
+    openDatabaseAsync.mockResolvedValue(nativeDatabase);
+
+    try {
+      const database = await openPartyPlannerDatabase('transaction-lifecycle.sqlite');
+      await database.withExclusiveTransactionAsync(async (transaction) => {
+        await transaction.runAsync('UPDATE settings SET contact_lookup_enabled = 1');
+      });
+
+      await expect(database.getFirstAsync('SELECT 1')).resolves.toEqual({ value: 1 });
+    } finally {
+      openDatabaseAsync.mockReset();
+    }
+  });
+
   test('serializes overlapping statements issued against the same database', async () => {
     let activeStatements = 0;
     let maximumActiveStatements = 0;
@@ -1032,7 +1068,7 @@ describe('PartyPlannerRepository persistence', () => {
     }
   });
 
-  test('enforces foreign keys on the separate transaction connection', async () => {
+  test('enforces foreign keys during exclusive transactions', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'partyplanner-fk-'));
     const path = join(directory, 'partyplanner.sqlite');
     const connections: FakeExpoDatabase[] = [];

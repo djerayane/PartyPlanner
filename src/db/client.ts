@@ -40,7 +40,6 @@ function getOperationQueue(databaseName: string): DatabaseOperationQueue {
 
 function adaptExpoDatabase(
   database: SQLiteDatabase,
-  openTransactionConnection: () => Promise<SQLiteDatabase>,
   operationQueue: DatabaseOperationQueue,
   serializeOperations = true,
 ): SqlDatabase {
@@ -58,31 +57,26 @@ function adaptExpoDatabase(
     getAllAsync: (source, parameters = []) =>
       run(() => database.getAllAsync(source, parameters)),
     withExclusiveTransactionAsync: (task) => run(async () => {
-      const transaction = await openTransactionConnection();
       let began = false;
       try {
-        await transaction.execAsync('PRAGMA foreign_keys = ON');
-        await transaction.execAsync('BEGIN EXCLUSIVE');
+        await database.execAsync('BEGIN EXCLUSIVE');
         began = true;
         await task(adaptExpoDatabase(
-          transaction,
-          openTransactionConnection,
+          database,
           operationQueue,
           false,
         ));
-        await transaction.execAsync('COMMIT');
+        await database.execAsync('COMMIT');
         began = false;
       } catch (error) {
         if (began) {
           try {
-            await transaction.execAsync('ROLLBACK');
+            await database.execAsync('ROLLBACK');
           } catch {
             // Preserve the repository error that caused the rollback.
           }
         }
         throw error;
-      } finally {
-        await transaction.closeAsync();
       }
     }),
   };
@@ -94,7 +88,5 @@ export async function openPartyPlannerDatabase(
   const operationQueue = getOperationQueue(databaseName);
   const database = await openDatabaseAsync(databaseName);
   await operationQueue.run(() => database.execAsync('PRAGMA foreign_keys = ON'));
-  const openTransactionConnection = () =>
-    openDatabaseAsync(databaseName, { useNewConnection: true });
-  return adaptExpoDatabase(database, openTransactionConnection, operationQueue);
+  return adaptExpoDatabase(database, operationQueue);
 }
