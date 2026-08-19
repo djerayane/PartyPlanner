@@ -18,26 +18,58 @@ export interface SqlDatabase {
 
 export const PARTYPLANNER_DATABASE_NAME = 'partyplanner.db';
 
+class DatabaseOperationQueue {
+  private tail: Promise<void> = Promise.resolve();
+
+  run<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(operation, operation);
+    this.tail = result.then(() => undefined, () => undefined);
+    return result;
+  }
+}
+
+const operationQueues = new Map<string, DatabaseOperationQueue>();
+
+function getOperationQueue(databaseName: string): DatabaseOperationQueue {
+  const existing = operationQueues.get(databaseName);
+  if (existing) return existing;
+  const queue = new DatabaseOperationQueue();
+  operationQueues.set(databaseName, queue);
+  return queue;
+}
+
 function adaptExpoDatabase(
   database: SQLiteDatabase,
   openTransactionConnection: () => Promise<SQLiteDatabase>,
+  operationQueue: DatabaseOperationQueue,
+  serializeOperations = true,
 ): SqlDatabase {
+  const run = <T>(operation: () => Promise<T>) =>
+    serializeOperations ? operationQueue.run(operation) : operation();
+
   return {
-    execAsync: (source) => database.execAsync(source),
-    runAsync: async (source, parameters = []) => {
+    execAsync: (source) => run(() => database.execAsync(source)),
+    runAsync: (source, parameters = []) => run(async () => {
       const result = await database.runAsync(source, parameters);
       return { changes: result.changes, lastInsertRowId: result.lastInsertRowId };
-    },
-    getFirstAsync: (source, parameters = []) => database.getFirstAsync(source, parameters),
-    getAllAsync: (source, parameters = []) => database.getAllAsync(source, parameters),
-    withExclusiveTransactionAsync: async (task) => {
+    }),
+    getFirstAsync: (source, parameters = []) =>
+      run(() => database.getFirstAsync(source, parameters)),
+    getAllAsync: (source, parameters = []) =>
+      run(() => database.getAllAsync(source, parameters)),
+    withExclusiveTransactionAsync: (task) => run(async () => {
       const transaction = await openTransactionConnection();
       let began = false;
       try {
         await transaction.execAsync('PRAGMA foreign_keys = ON');
         await transaction.execAsync('BEGIN EXCLUSIVE');
         began = true;
-        await task(adaptExpoDatabase(transaction, openTransactionConnection));
+        await task(adaptExpoDatabase(
+          transaction,
+          openTransactionConnection,
+          operationQueue,
+          false,
+        ));
         await transaction.execAsync('COMMIT');
         began = false;
       } catch (error) {
@@ -52,16 +84,17 @@ function adaptExpoDatabase(
       } finally {
         await transaction.closeAsync();
       }
-    },
+    }),
   };
 }
 
 export async function openPartyPlannerDatabase(
   databaseName = PARTYPLANNER_DATABASE_NAME,
 ): Promise<SqlDatabase> {
+  const operationQueue = getOperationQueue(databaseName);
   const database = await openDatabaseAsync(databaseName);
-  await database.execAsync('PRAGMA foreign_keys = ON');
+  await operationQueue.run(() => database.execAsync('PRAGMA foreign_keys = ON'));
   const openTransactionConnection = () =>
     openDatabaseAsync(databaseName, { useNewConnection: true });
-  return adaptExpoDatabase(database, openTransactionConnection);
+  return adaptExpoDatabase(database, openTransactionConnection, operationQueue);
 }

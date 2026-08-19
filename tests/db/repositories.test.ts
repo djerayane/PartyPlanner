@@ -974,6 +974,40 @@ describe('PartyPlannerRepository transactions', () => {
 });
 
 describe('PartyPlannerRepository persistence', () => {
+  test('serializes overlapping statements issued against the same database', async () => {
+    let activeStatements = 0;
+    let maximumActiveStatements = 0;
+    const nativeDatabase = {
+      execAsync: async () => undefined,
+      runAsync: async () => ({ changes: 0, lastInsertRowId: 0 }),
+      getFirstAsync: async () => {
+        activeStatements += 1;
+        maximumActiveStatements = Math.max(maximumActiveStatements, activeStatements);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        activeStatements -= 1;
+        return null;
+      },
+      getAllAsync: async () => [],
+      closeAsync: async () => undefined,
+    };
+    const { openDatabaseAsync } = jest.requireMock('expo-sqlite') as {
+      openDatabaseAsync: jest.Mock;
+    };
+    openDatabaseAsync.mockResolvedValue(nativeDatabase);
+
+    try {
+      const database = await openPartyPlannerDatabase('serialized.sqlite');
+      await Promise.all([
+        database.getFirstAsync('SELECT 1'),
+        database.getFirstAsync('SELECT 2'),
+      ]);
+
+      expect(maximumActiveStatements).toBe(1);
+    } finally {
+      openDatabaseAsync.mockReset();
+    }
+  });
+
   test('preserves records after a file-backed database is closed and reopened', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'partyplanner-db-'));
     const path = join(directory, 'partyplanner.sqlite');
