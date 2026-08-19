@@ -24,5 +24,5 @@ export function AppTextField({ label, style, ...props }: AppTextFieldProps) {
 }
 
 const styles = StyleSheet.create({
-  container: { gap: 8 }, input: { borderWidth: 1, fontSize: 16, paddingHorizontal: 14 }, label: { fontSize: 14, fontWeight: '600' },
+  container: { gap: 8 }, input: { borderWidth: 1.5, fontSize: 17, paddingHorizontal: 16 }, label: { fontSize: 15, fontWeight: '700' },
 });

@@ -8,6 +8,6 @@ class PartyPlannerSharePackage : Package {
   override fun createReactActivityLifecycleListeners(
     activityContext: Context,
   ): List<ReactActivityLifecycleListener> = listOf(
-    ShareIntentLifecycleListener(activityContext),
+    ShareIntentLifecycleListener(),
   )
 }

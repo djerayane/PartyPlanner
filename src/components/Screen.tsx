@@ -15,4 +15,4 @@ export function Screen({ children, scroll = false, style }: ScreenProps) {
   return <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }, contentStyle]}>{children}</SafeAreaView>;
 }
 
-const styles = StyleSheet.create({ screen: { flex: 1 }, content: { flexGrow: 1, padding: 24 } });
+const styles = StyleSheet.create({ screen: { flex: 1 }, content: { alignSelf: 'center', flexGrow: 1, maxWidth: 720, paddingHorizontal: 20, paddingBottom: 36, paddingTop: 20, width: '100%' } });

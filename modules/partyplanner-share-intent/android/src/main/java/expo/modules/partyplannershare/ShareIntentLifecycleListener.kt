@@ -24,25 +24,26 @@ private data class ShareIntentRequest(
   val streamUri: Uri?,
 )
 
-class ShareIntentLifecycleListener(activityContext: Context) :
-  ReactActivityLifecycleListener {
-  private val applicationContext = activityContext.applicationContext
+class ShareIntentLifecycleListener : ReactActivityLifecycleListener {
+  private var applicationContext: Context? = null
   private val worker = Executors.newSingleThreadExecutor()
-  private val mainHandler = Handler(Looper.getMainLooper())
+  private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
   private val inFlightTokens = ConcurrentHashMap.newKeySet<String>()
   private val destroyed = AtomicBoolean(false)
 
   override fun onCreate(activity: Activity, savedInstanceState: Bundle?) {
+    applicationContext = activity.applicationContext
     receiveAsync(activity, activity.intent)
   }
 
   override fun onNewIntent(intent: Intent): Boolean {
-    receiveAsync(applicationContext, intent)
+    applicationContext?.let { context -> receiveAsync(context, intent) }
     return false
   }
 
   override fun onDestroy(activity: Activity) {
     destroyed.set(true)
+    applicationContext = null
     inFlightTokens.clear()
     worker.shutdownNow()
   }

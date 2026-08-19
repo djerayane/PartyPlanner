@@ -12,20 +12,26 @@ export type AppTheme = {
   warning: string;
   danger: string;
   border: string;
-  radii: { control: 12; panel: 16 };
-  controlHeight: 48;
+  accentSoft: string;
+  successSoft: string;
+  dangerSoft: string;
+  shadow: string;
+  radii: { control: 14; panel: 22 };
+  controlHeight: 56;
 };
 
 const lightTheme: AppTheme = {
-  background: '#F7F7FB', surface: '#FFFFFF', surfaceMuted: '#EFEFF5', text: '#17171C', textMuted: '#6B6B76',
-  accent: '#5B3FD1', onAccent: '#FFFFFF', success: '#1B8A5A', warning: '#A86000', danger: '#C52C3D', border: '#D8D8E0',
-  radii: { control: 12, panel: 16 }, controlHeight: 48,
+  background: '#F4F7F5', surface: '#FFFFFF', surfaceMuted: '#E9EFEC', text: '#17201C', textMuted: '#58645E',
+  accent: '#087A55', onAccent: '#FFFFFF', success: '#087A55', warning: '#9A5B00', danger: '#B42335', border: '#D5DED9',
+  accentSoft: '#DDF3E9', successSoft: '#DDF3E9', dangerSoft: '#FBE5E8', shadow: '#173D2D',
+  radii: { control: 14, panel: 22 }, controlHeight: 56,
 };
 
 const darkTheme: AppTheme = {
-  background: '#121217', surface: '#1E1E26', surfaceMuted: '#292933', text: '#F6F6FA', textMuted: '#B7B7C2',
-  accent: '#B6A5FF', onAccent: '#26156E', success: '#67D6A5', warning: '#F5B971', danger: '#FF8996', border: '#3A3A46',
-  radii: { control: 12, panel: 16 }, controlHeight: 48,
+  background: '#111714', surface: '#1A231F', surfaceMuted: '#26312C', text: '#F1F6F3', textMuted: '#AAB8B0',
+  accent: '#69D6AA', onAccent: '#092C1E', success: '#69D6AA', warning: '#F1B765', danger: '#FF91A0', border: '#35443D',
+  accentSoft: '#203F33', successSoft: '#203F33', dangerSoft: '#48252C', shadow: '#000000',
+  radii: { control: 14, panel: 22 }, controlHeight: 56,
 };
 
 export function useAppTheme(): AppTheme {

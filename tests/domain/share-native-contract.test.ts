@@ -13,8 +13,8 @@ const moduleSource = fs.readFileSync(path.join(
 describe('native share lifecycle contract', () => {
   test('resolves bounded vCard streams on a worker and publishes on main', () => {
     expect(lifecycleSource).toContain('Executors.newSingleThreadExecutor()');
-    expect(lifecycleSource).toMatch(/override fun onCreate[\s\S]*?receiveAsync\(activity, activity\.intent\)/);
-    expect(lifecycleSource).toMatch(/override fun onNewIntent[\s\S]*?receiveAsync\(applicationContext, intent\)/);
+    expect(lifecycleSource).toMatch(/override fun onCreate[\s\S]*?applicationContext = activity\.applicationContext[\s\S]*?receiveAsync\(activity, activity\.intent\)/);
+    expect(lifecycleSource).toMatch(/override fun onNewIntent[\s\S]*?applicationContext\?\.let \{ context -> receiveAsync\(context, intent\) \}/);
     expect(lifecycleSource).toMatch(/worker\.execute\s*\{[\s\S]*?parseShareIntent/);
     expect(lifecycleSource).toMatch(/mainHandler\.post\s*\{[\s\S]*?PartyPlannerShareStore\.publish/);
     expect(lifecycleSource).toContain('MAX_SHARED_TEXT_LENGTH = 1_000_000');

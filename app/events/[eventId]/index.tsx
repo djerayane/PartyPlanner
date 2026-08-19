@@ -2,6 +2,7 @@ import type { Href } from 'expo-router';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { Keyboard, Plus, QrCode, UsersThree } from 'phosphor-react-native';
 
 import { AppButton } from '@/components/AppButton';
 import { GuestRow } from '@/components/GuestRow';
@@ -133,12 +134,13 @@ export default function EventDetailsScreen() {
         <Text accessibilityRole="header" selectable style={[styles.eventName, { color: theme.text }]}>
           {data.event.name}
         </Text>
-        <Text selectable style={[styles.peopleCount, { color: theme.text }]}>
-          {expectedPeople} {expectedPeople === 1 ? 'personne prévue' : 'personnes prévues'}
-        </Text>
-        <Text selectable style={[styles.peopleCount, { color: theme.text }]}>
-          {checkedInPeople} {checkedInPeople === 1 ? 'personne arrivée' : 'personnes arrivées'}
-        </Text>
+        <View style={[styles.progressCard, { backgroundColor: theme.surface }]}>
+          <View style={[styles.progressIcon, { backgroundColor: theme.accentSoft }]}><UsersThree color={theme.accent} size={28} weight="duotone" /></View>
+          <View style={styles.progressCopy}>
+            <Text selectable style={[styles.peopleCount, { color: theme.text }]}>{expectedPeople} {expectedPeople === 1 ? 'personne prévue' : 'personnes prévues'}</Text>
+            <Text selectable style={[styles.arrivedCount, { color: theme.success }]}>{checkedInPeople} {checkedInPeople === 1 ? 'personne arrivée' : 'personnes arrivées'}</Text>
+          </View>
+        </View>
         {data.event.capacity !== null ? (
           <Text selectable style={{ color: theme.textMuted }}>
             {fr.eventDetails.capacity(expectedPeople, data.event.capacity)}
@@ -147,15 +149,25 @@ export default function EventDetailsScreen() {
       </View>
       <View style={styles.actions}>
         <AppButton
+          accessibilityLabel="Scanner un QR"
+          icon={<QrCode color={theme.onAccent} size={24} weight="bold" />}
+          label="Scanner une invitation"
+          onPress={() => openScanner('qr')}
+        />
+        <View style={styles.secondaryActions}>
+        <AppButton
+          icon={<Plus color={theme.text} size={21} weight="bold" />}
           label="Ajouter un invité"
           onPress={() => router.push(`/events/${eventId}/register` as Href)}
+          variant="secondary"
         />
-        <AppButton label="Scanner un QR" onPress={() => openScanner('qr')} />
-        <AppButton label="Saisir un numéro" onPress={() => openScanner('number')} />
+        <AppButton icon={<Keyboard color={theme.text} size={21} weight="bold" />} label="Saisir un numéro" onPress={() => openScanner('number')} variant="secondary" />
+        </View>
         {data.event.status !== 'closed' ? (
           <AppButton
             label="Clôturer l'événement"
             onPress={() => router.push(`/events/${eventId}/close` as Href)}
+            variant="quiet"
           />
         ) : null}
       </View>
@@ -210,12 +222,17 @@ export default function EventDetailsScreen() {
 }
 
 const styles = StyleSheet.create({
-  actions: { gap: 12 },
+  actions: { gap: 10 },
+  arrivedCount: { fontSize: 16, fontVariant: ['tabular-nums'], fontWeight: '700' },
   centered: { justifyContent: 'center' },
   content: { gap: 20 },
-  eventName: { fontSize: 26, fontWeight: '800' },
-  filters: { gap: 10 },
+  eventName: { fontSize: 30, fontWeight: '900', letterSpacing: -0.6 },
+  filters: { flexDirection: 'row', gap: 8 },
   guestList: { gap: 12 },
-  peopleCount: { fontSize: 18, fontVariant: ['tabular-nums'], fontWeight: '700' },
-  summary: { gap: 8 },
+  peopleCount: { fontSize: 20, fontVariant: ['tabular-nums'], fontWeight: '800' },
+  progressCard: { alignItems: 'center', borderRadius: 22, flexDirection: 'row', gap: 14, padding: 16 },
+  progressCopy: { flex: 1, gap: 3 },
+  progressIcon: { alignItems: 'center', borderRadius: 16, height: 52, justifyContent: 'center', width: 52 },
+  secondaryActions: { gap: 10 },
+  summary: { gap: 12 },
 });

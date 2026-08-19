@@ -1,7 +1,8 @@
 import type { Href } from 'expo-router';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { CalendarPlus } from 'phosphor-react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/AppButton';
 import { AppTextField } from '@/components/AppTextField';
@@ -108,6 +109,11 @@ export default function EventCreateScreen() {
 
   return (
     <Screen scroll style={styles.form}>
+      <View style={styles.intro}>
+        <View style={[styles.icon, { backgroundColor: theme.accentSoft }]}><CalendarPlus color={theme.accent} size={32} weight="duotone" /></View>
+        <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>Votre événement</Text>
+        <Text style={[styles.body, { color: theme.textMuted }]}>Donnez-nous l’essentiel. Vous pourrez ajouter les invités juste après.</Text>
+      </View>
       <AppTextField
         autoCapitalize="sentences"
         label={fr.eventForm.name}
@@ -145,4 +151,10 @@ export default function EventCreateScreen() {
   );
 }
 
-const styles = StyleSheet.create({ form: { gap: 16 } });
+const styles = StyleSheet.create({
+  body: { fontSize: 16, lineHeight: 23 },
+  form: { gap: 18 },
+  icon: { alignItems: 'center', borderRadius: 18, height: 60, justifyContent: 'center', width: 60 },
+  intro: { gap: 8, marginBottom: 6 },
+  title: { fontSize: 30, fontWeight: '900', letterSpacing: -0.6 },
+});
