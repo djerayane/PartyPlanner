@@ -28,6 +28,10 @@ et que le code natif n’a pas changé, démarrez seulement Metro avec :
 npm run android:metro
 ```
 
+Automatic backup requires a one-time Google OAuth project even for a private,
+sideloaded APK. Follow [docs/google-cloud-setup.md](docs/google-cloud-setup.md)
+before testing sign-in or reinstall recovery.
+
 ## Verification
 
 Run the release-candidate checks with:
@@ -46,5 +50,5 @@ Physical-device evidence must be recorded in [docs/android-device-checklist.md](
 
 - An ordinary WhatsApp message does not reveal its sender to PartyPlanner. A phone number must be present in the shared content, or entered manually, before Android Contacts can provide a matching name.
 - Android controls background-task timing. PartyPlanner schedules and retries backups, but cannot guarantee an exact background execution time.
-- Google Drive must be exposed as a document provider in Android's system document picker. PartyPlanner does not connect directly to a Google account.
+- Google Drive backup uses the signed-in account's hidden App Data area. PartyPlanner cannot browse ordinary Drive files.
 - PartyPlanner cannot send messages automatically or block people inside WhatsApp. Every outbound share and every WhatsApp action remains manual.

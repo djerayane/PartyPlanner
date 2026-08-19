@@ -8,6 +8,7 @@
     "plugins": [
       "expo-router",
       "expo-background-task",
+      "@react-native-google-signin/google-signin",
       "./plugins/withPartyPlannerShareIntent"
     ],
     "experiments": {
