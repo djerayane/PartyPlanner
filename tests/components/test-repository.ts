@@ -24,6 +24,11 @@ export const firstRunSettings: AppSettings = {
   invitationMessageTemplate: '',
   blockExplanationMessageTemplate: '',
   backupFolderUri: null,
+  backupAccountEmail: null,
+  backupInstallationId: null,
+  backupRemoteFileId: null,
+  backupRemoteRevision: null,
+  backupConnectionState: 'disabled',
   lastSuccessfulBackupAt: null,
   backupStatus: 'disabled',
 };
@@ -288,6 +293,13 @@ export class TestRepository implements PartyPlannerRepository {
       this.settings = { ...this.settings, backupStatus: 'pending' };
     }
     return this.backupGeneration;
+  }
+
+  async hasMeaningfulUserData(): Promise<boolean> {
+    return this.events.length > 0
+      || this.registrations.length > 0
+      || this.attendance.length > 0
+      || this.blocks.length > 0;
   }
 
   async claimBackupWrite(

@@ -694,6 +694,11 @@ describe('PartyPlannerRepository transactions', () => {
       invitationMessageTemplate: '',
       blockExplanationMessageTemplate: '',
       backupFolderUri: null,
+      backupAccountEmail: null,
+      backupInstallationId: null,
+      backupRemoteFileId: null,
+      backupRemoteRevision: null,
+      backupConnectionState: 'disabled',
       lastSuccessfulBackupAt: null,
       backupStatus: 'disabled',
     });
@@ -705,6 +710,11 @@ describe('PartyPlannerRepository transactions', () => {
         invitationMessageTemplate: 'Invitation {eventName}',
         blockExplanationMessageTemplate: 'Message de blocage',
         backupFolderUri: 'content://drive/folder',
+        backupAccountEmail: 'organisateur@gmail.com',
+        backupInstallationId: 'installation-1',
+        backupRemoteFileId: 'drive-file-1',
+        backupRemoteRevision: 'revision-1',
+        backupConnectionState: 'connected',
         lastSuccessfulBackupAt: '2026-08-18T11:00:00.000Z',
         backupStatus: 'up_to_date',
       }),
@@ -714,12 +724,26 @@ describe('PartyPlannerRepository transactions', () => {
       invitationMessageTemplate: 'Invitation {eventName}',
       blockExplanationMessageTemplate: 'Message de blocage',
       backupFolderUri: 'content://drive/folder',
+      backupAccountEmail: 'organisateur@gmail.com',
+      backupInstallationId: 'installation-1',
+      backupRemoteFileId: 'drive-file-1',
+      backupRemoteRevision: 'revision-1',
+      backupConnectionState: 'connected',
       lastSuccessfulBackupAt: '2026-08-18T11:00:00.000Z',
       backupStatus: 'pending',
     });
     await expect(
       repo.updateSettings({ backupFolderUri: null, lastSuccessfulBackupAt: null }),
     ).resolves.toMatchObject({ backupFolderUri: null, lastSuccessfulBackupAt: null });
+  });
+
+  test('detects meaningful user data without treating settings as user data', async () => {
+    await database.runAsync('DELETE FROM events');
+    await expect(repo.hasMeaningfulUserData()).resolves.toBe(false);
+
+    await repo.createEvent(firstEvent);
+
+    await expect(repo.hasMeaningfulUserData()).resolves.toBe(true);
   });
 
   test('coordinates backup generations and claims with compare and swap semantics', async () => {
@@ -924,6 +948,11 @@ describe('PartyPlannerRepository transactions', () => {
       DROP TRIGGER backup_blocked_phones_update;
       DROP TRIGGER backup_blocked_phones_delete;
       DROP TRIGGER backup_user_settings_update;
+      ALTER TABLE settings DROP COLUMN backup_connection_state;
+      ALTER TABLE settings DROP COLUMN backup_remote_revision;
+      ALTER TABLE settings DROP COLUMN backup_remote_file_id;
+      ALTER TABLE settings DROP COLUMN backup_installation_id;
+      ALTER TABLE settings DROP COLUMN backup_account_email;
       ALTER TABLE settings DROP COLUMN backup_claim_expires_at;
       ALTER TABLE settings DROP COLUMN backup_claim_generation;
       ALTER TABLE settings DROP COLUMN backup_claim_owner;

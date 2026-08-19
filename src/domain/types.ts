@@ -80,6 +80,11 @@ export type CloseEventWithBlocksResult =
   | { kind: 'stale-selection' };
 
 export type BackupStatus = 'disabled' | 'up_to_date' | 'pending' | 'failed';
+export type BackupConnectionState =
+  | 'disabled'
+  | 'connected'
+  | 'reauthorization_required'
+  | 'conflict';
 
 export interface AppSettings {
   defaultCountry: string;
@@ -87,6 +92,11 @@ export interface AppSettings {
   invitationMessageTemplate: string;
   blockExplanationMessageTemplate: string;
   backupFolderUri: string | null;
+  backupAccountEmail: string | null;
+  backupInstallationId: string | null;
+  backupRemoteFileId: string | null;
+  backupRemoteRevision: string | null;
+  backupConnectionState: BackupConnectionState;
   lastSuccessfulBackupAt: string | null;
   backupStatus: BackupStatus;
 }

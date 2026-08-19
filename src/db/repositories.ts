@@ -60,6 +60,7 @@ export interface PartyPlannerRepository {
   removeBlock(phoneE164: string): Promise<void>;
   exportBackupData(): Promise<BackupDataV1>;
   restoreBackupData(data: BackupDataV1): Promise<RestoreSummary>;
+  hasMeaningfulUserData(): Promise<boolean>;
   markBackupPending(): Promise<number>;
   claimBackupWrite(
     owner: string,
@@ -127,6 +128,11 @@ interface SettingsRow {
   invitation_message_template: string;
   block_explanation_message_template: string;
   backup_folder_uri: string | null;
+  backup_account_email: string | null;
+  backup_installation_id: string | null;
+  backup_remote_file_id: string | null;
+  backup_remote_revision: string | null;
+  backup_connection_state: AppSettings['backupConnectionState'];
   last_successful_backup_at: string | null;
   backup_status: AppSettings['backupStatus'];
 }
@@ -204,6 +210,11 @@ function mapSettings(row: SettingsRow): AppSettings {
     invitationMessageTemplate: row.invitation_message_template,
     blockExplanationMessageTemplate: row.block_explanation_message_template,
     backupFolderUri: row.backup_folder_uri,
+    backupAccountEmail: row.backup_account_email,
+    backupInstallationId: row.backup_installation_id,
+    backupRemoteFileId: row.backup_remote_file_id,
+    backupRemoteRevision: row.backup_remote_revision,
+    backupConnectionState: row.backup_connection_state,
     lastSuccessfulBackupAt: row.last_successful_backup_at,
     backupStatus: row.backup_status,
   };
@@ -240,6 +251,8 @@ const BLOCK_COLUMNS = 'phone_e164, explanation, source_event_id, blocked_at';
 const SETTINGS_COLUMNS = `
   default_country, contact_lookup_enabled, invitation_message_template,
   block_explanation_message_template, backup_folder_uri,
+  backup_account_email, backup_installation_id, backup_remote_file_id,
+  backup_remote_revision, backup_connection_state,
   last_successful_backup_at, backup_status
 `;
 
@@ -859,6 +872,18 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
       return generation;
     },
 
+    async hasMeaningfulUserData() {
+      const row = await database.getFirstAsync<{ has_data: number }>(`
+        SELECT (
+          EXISTS(SELECT 1 FROM events)
+          OR EXISTS(SELECT 1 FROM registrations)
+          OR EXISTS(SELECT 1 FROM attendance)
+          OR EXISTS(SELECT 1 FROM blocked_phones)
+        ) AS has_data
+      `);
+      return row?.has_data === 1;
+    },
+
     async claimBackupWrite(owner, now, expiresAt) {
       let claim: BackupWriteClaim | null = null;
       await database.withExclusiveTransactionAsync(async (transaction) => {
@@ -1057,6 +1082,17 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
         add('block_explanation_message_template', input.blockExplanationMessageTemplate ?? '');
       }
       if ('backupFolderUri' in input) add('backup_folder_uri', input.backupFolderUri ?? null);
+      if ('backupAccountEmail' in input) add('backup_account_email', input.backupAccountEmail ?? null);
+      if ('backupInstallationId' in input) {
+        add('backup_installation_id', input.backupInstallationId ?? null);
+      }
+      if ('backupRemoteFileId' in input) add('backup_remote_file_id', input.backupRemoteFileId ?? null);
+      if ('backupRemoteRevision' in input) {
+        add('backup_remote_revision', input.backupRemoteRevision ?? null);
+      }
+      if ('backupConnectionState' in input) {
+        add('backup_connection_state', input.backupConnectionState ?? 'disabled');
+      }
       if ('lastSuccessfulBackupAt' in input) {
         add('last_successful_backup_at', input.lastSuccessfulBackupAt ?? null);
       }

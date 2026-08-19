@@ -1,6 +1,6 @@
 import type { SqlDatabase } from './client';
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const MIGRATION_1 = `
   CREATE TABLE events (
@@ -169,6 +169,17 @@ const MIGRATION_3 = `
   END;
 `;
 
+const MIGRATION_4 = `
+  ALTER TABLE settings ADD COLUMN backup_account_email TEXT;
+  ALTER TABLE settings ADD COLUMN backup_installation_id TEXT;
+  ALTER TABLE settings ADD COLUMN backup_remote_file_id TEXT;
+  ALTER TABLE settings ADD COLUMN backup_remote_revision TEXT;
+  ALTER TABLE settings ADD COLUMN backup_connection_state TEXT NOT NULL DEFAULT 'disabled'
+    CHECK (backup_connection_state IN (
+      'disabled', 'connected', 'reauthorization_required', 'conflict'
+    ));
+`;
+
 interface MetadataRow {
   value: string;
 }
@@ -217,6 +228,17 @@ export async function migrateDatabase(database: SqlDatabase): Promise<void> {
   if (currentVersion < 3) {
     await database.withExclusiveTransactionAsync(async (transaction) => {
       await transaction.execAsync(MIGRATION_3);
+      await transaction.runAsync(
+        'UPDATE metadata SET value = ? WHERE key = ?',
+        ['3', 'schema_version'],
+      );
+    });
+    currentVersion = 3;
+  }
+
+  if (currentVersion < 4) {
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      await transaction.execAsync(MIGRATION_4);
       await transaction.runAsync(
         'UPDATE metadata SET value = ? WHERE key = ?',
         [String(SCHEMA_VERSION), 'schema_version'],
