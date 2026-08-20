@@ -8,7 +8,7 @@ import { fr } from '@/copy/fr';
 import { refreshAppData, useAppServices } from '@/state/appServices';
 import { useAppTheme } from '@/theme/tokens';
 
-const INVITATION_TOKENS = ['{eventName}', '{entryNumber}', '{partySize}'] as const;
+const INVITATION_TOKENS = ['{entryNumber}'] as const;
 
 interface MessageEditorProps {
   initialBlockExplanation: string;
@@ -64,7 +64,7 @@ function MessageEditor({ initialBlockExplanation, initialInvitation }: MessageEd
           value={invitation}
         />
         <Text style={{ color: theme.textMuted }}>
-          Jetons requis : {'{eventName}'}, {'{entryNumber}'} et {'{partySize}'}.
+          Jeton requis : {'{entryNumber}'}. Jetons facultatifs : {'{eventName}'} et {'{partySize}'}.
         </Text>
         {missingTokens.map((token) => (
           <Text accessibilityRole="alert" key={token} style={{ color: theme.danger }}>Ajoutez le jeton {token}.</Text>

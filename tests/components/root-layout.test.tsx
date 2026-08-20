@@ -1,3 +1,4 @@
+import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { RootNavigator } from '../../app/_layout';
@@ -21,6 +22,10 @@ let incomingShareListener: ((payload: {
   text?: string;
   mimeType?: string;
 }) => void) | undefined;
+let mockStackProps: {
+  children?: React.ReactNode;
+  screenOptions?: Record<string, unknown>;
+} | undefined;
 
 jest.mock('expo-router', () => ({
   usePathname: () => mockPathname,
@@ -38,8 +43,17 @@ jest.mock('expo-router/stack', () => {
   const React = require('react');
   const { View } = require('react-native');
   const Screen = () => null;
-  const Stack = ({ children }: { children: React.ReactNode }) =>
-    React.createElement(View, { accessibilityLabel: 'Pile de navigation' }, children);
+  const Stack = (props: {
+    children: React.ReactNode;
+    screenOptions?: Record<string, unknown>;
+  }) => {
+    mockStackProps = props;
+    return React.createElement(
+      View,
+      { accessibilityLabel: 'Pile de navigation' },
+      props.children,
+    );
+  };
   Stack.Screen = Screen;
   return { Stack };
 });
@@ -55,6 +69,34 @@ beforeEach(() => {
     incomingShareListener = listener;
     return { remove: jest.fn() };
   });
+  mockStackProps = undefined;
+});
+
+it('keeps stack navigation clear of page content without a distinct top bar', async () => {
+  const repository = new TestRepository({ settings: completedSettings });
+  render(
+    <AppServicesProvider initialize={async () => repository}>
+      <RootNavigator />
+    </AppServicesProvider>,
+  );
+
+  await waitFor(() => expect(mockStackProps).toBeDefined());
+  expect(mockStackProps?.screenOptions).toMatchObject({
+    headerBackButtonDisplayMode: 'minimal',
+    headerStyle: { backgroundColor: '#F4F7F5' },
+    headerShadowVisible: false,
+    headerTransparent: false,
+    headerTitle: '',
+  });
+
+  const screens = React.Children.toArray(mockStackProps?.children) as React.ReactElement<{
+    name: string;
+    options?: Record<string, unknown>;
+  }>[];
+  expect(screens.find((screen) => screen.props.name === 'index')?.props.options)
+    .toMatchObject({ headerShown: false });
+  expect(screens.find((screen) => screen.props.name === 'onboarding')?.props.options)
+    .toMatchObject({ headerShown: false });
 });
 
 it.each(['/', '/events/new', '/events/event-7'])(

@@ -163,6 +163,7 @@ export function RootNavigator() {
   const services = useAppServices();
   const pathname = usePathname();
   const router = useRouter();
+  const theme = useAppTheme();
   const needsOnboarding = services.status === 'ready' && !services.onboardingComplete;
   const isOnboardingRoute = pathname === '/onboarding';
 
@@ -191,9 +192,15 @@ export function RootNavigator() {
 
   return (
     <>
-      <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
-        <Stack.Screen name="index" options={{ title: fr.navigation.events }} />
-        <Stack.Screen name="onboarding" options={{ title: fr.navigation.onboarding }} />
+      <Stack screenOptions={{
+        headerBackButtonDisplayMode: 'minimal',
+        headerShadowVisible: false,
+        headerStyle: { backgroundColor: theme.background },
+        headerTitle: '',
+        headerTransparent: false,
+      }}>
+        <Stack.Screen name="index" options={{ headerShown: false }} />
+        <Stack.Screen name="onboarding" options={{ headerShown: false }} />
         <Stack.Screen name="events/new" options={{ title: fr.navigation.newEvent }} />
         <Stack.Screen name="settings/index" options={{ title: fr.navigation.settings }} />
       </Stack>

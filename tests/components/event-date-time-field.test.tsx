@@ -9,19 +9,25 @@ jest.mock('@expo/ui/community/datetime-picker', () => ({
   ),
 }));
 
-it('combines the selected calendar date with the selected time', () => {
+it('edits the calendar date and clock time independently', () => {
   const onChange = jest.fn();
   const view = render(
     <EventDateTimeField value={new Date(2026, 7, 19, 14, 0)} onChange={onChange} />,
   );
 
-  fireEvent.press(view.getByRole('button', { name: 'Choisir la date et l’heure' }));
+  fireEvent.press(view.getByRole('button', { name: 'Choisir la date' }));
   fireEvent(
     view.getByTestId('date-picker'),
     'valueChange',
     { nativeEvent: { timestamp: 0, utcOffset: 0 } },
     new Date(2026, 8, 12, 14, 0),
   );
+  expect(onChange).toHaveBeenLastCalledWith(new Date(2026, 8, 12, 14, 0));
+
+  view.rerender(
+    <EventDateTimeField value={new Date(2026, 8, 12, 14, 0)} onChange={onChange} />,
+  );
+  fireEvent.press(view.getByRole('button', { name: 'Choisir l’heure' }));
   fireEvent(
     view.getByTestId('time-picker'),
     'valueChange',
@@ -33,23 +39,17 @@ it('combines the selected calendar date with the selected time', () => {
   expect(view.queryByTestId('time-picker')).toBeNull();
 });
 
-it('keeps the original value when either dialog is dismissed', () => {
+it('keeps the original value when either picker is dismissed', () => {
   const onChange = jest.fn();
   const view = render(
     <EventDateTimeField value={new Date(2026, 7, 19, 14, 0)} onChange={onChange} />,
   );
 
-  fireEvent.press(view.getByRole('button', { name: 'Choisir la date et l’heure' }));
+  fireEvent.press(view.getByRole('button', { name: 'Choisir la date' }));
   fireEvent(view.getByTestId('date-picker'), 'dismiss');
   expect(onChange).not.toHaveBeenCalled();
 
-  fireEvent.press(view.getByRole('button', { name: 'Choisir la date et l’heure' }));
-  fireEvent(
-    view.getByTestId('date-picker'),
-    'valueChange',
-    { nativeEvent: { timestamp: 0, utcOffset: 0 } },
-    new Date(2026, 8, 12, 14, 0),
-  );
+  fireEvent.press(view.getByRole('button', { name: 'Choisir l’heure' }));
   fireEvent(view.getByTestId('time-picker'), 'dismiss');
   expect(onChange).not.toHaveBeenCalled();
 });

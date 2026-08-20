@@ -79,9 +79,9 @@ export const fr = {
     finish: 'Terminer la configuration',
     saveError: 'Impossible de terminer la configuration. Réessayez.',
     defaultInvitationTemplate:
-      'Invitation pour {eventName}. Entrée numéro {entryNumber}. Nombre de personnes : {partySize}.',
+      'Je t’ai ajouté à la liste. À l’entrée, montre-moi le QR code ou donne-moi ton numéro : {entryNumber}.',
     defaultBlockExplanationTemplate:
-      "Une information importante concerne votre inscription. Contactez l'organisateur pour plus de détails.",
+      'Comme je te l’avais dit, je garde une trace des présences. Tu étais sur la liste, mais je n’ai eu ni ta présence ni un message pour me prévenir. Je mets donc ton numéro sur liste noire.\n\nBonne continuation',
   },
   eventForm: {
     name: "Nom de l'événement",

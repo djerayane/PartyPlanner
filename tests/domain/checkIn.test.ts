@@ -16,6 +16,7 @@ const registration: RegistrationRecord = {
   displayName: 'Alice',
   sharedContactName: null,
   additionalGuests: 2,
+  arrivalTime: null,
   qrToken: 'opaque-token-123',
   createdAt: '2026-08-17T10:00:00.000Z',
   updatedAt: '2026-08-17T10:00:00.000Z',

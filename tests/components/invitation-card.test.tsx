@@ -28,7 +28,7 @@ beforeEach(() => {
   jest.mocked(captureRef).mockReset();
 });
 
-test('renders the public invitation data and versioned QR payload', () => {
+test('renders only the anonymous invitation data and versioned QR payload', () => {
   const event = makeEvent({ name: 'Fête du quartier' });
   const registration = makeRegistration(14, 2);
   registration.id = 'registration-internal-uuid';
@@ -39,16 +39,19 @@ test('renders the public invitation data and versioned QR payload', () => {
     <InvitationCard event={event} registration={registration} />,
   );
 
-  expect(view.getByText('Fête du quartier')).toBeTruthy();
+  expect(view.queryByText('PARTYPLANNER')).toBeNull();
+  expect(view.queryByText('Fête du quartier')).toBeNull();
   expect(view.getByText('Entrée n° 14')).toBeTruthy();
   expect(view.getByText('3 personnes')).toBeTruthy();
   expect(view.getByRole('image', {
-    name: 'Invitation pour Fête du quartier. Entrée n° 14. 3 personnes. Code QR.',
+    name: 'Entrée n° 14. 3 personnes. Code QR.',
   })).toBeTruthy();
   expect(view.getByLabelText('Contenu du QR code').props.children).toBe(
     'partyplanner:v1:random-token-value',
   );
   const rendered = JSON.stringify(view.toJSON());
+  expect(rendered).not.toContain('PARTYPLANNER');
+  expect(rendered).not.toContain(event.name);
   expect(rendered).not.toContain(registration.phoneE164);
   expect(rendered).not.toContain(registration.id);
 });

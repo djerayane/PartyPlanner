@@ -247,7 +247,7 @@ test('validates invitation tokens and saves both French message templates', asyn
   fireEvent.changeText(explanation, 'Texte de blocage personnalisé');
   fireEvent.press(view.getByRole('button', { name: 'Enregistrer les messages' }));
   expect(await view.findByText('Ajoutez le jeton {entryNumber}.')).toBeTruthy();
-  expect(view.getByText('Ajoutez le jeton {partySize}.')).toBeTruthy();
+  expect(view.queryByText('Ajoutez le jeton {partySize}.')).toBeNull();
   expect(repository.settings.invitationMessageTemplate).toContain('{entryNumber}');
 
   fireEvent.changeText(
@@ -294,7 +294,30 @@ test('restores each editable message to its French default', async () => {
   fireEvent.press(restoreButtons[1]);
 
   expect(field(view, "Message d'invitation").props.value)
-    .toBe(fr.onboarding.defaultInvitationTemplate);
+    .toBe("Je t’ai ajouté à la liste. À l’entrée, montre-moi le QR code ou donne-moi ton numéro : {entryNumber}.");
   expect(field(view, 'Explication facultative de blocage').props.value)
-    .toBe(fr.onboarding.defaultBlockExplanationTemplate);
+    .toBe("Comme je te l’avais dit, je garde une trace des présences. Tu étais sur la liste, mais je n’ai eu ni ta présence ni un message pour me prévenir. Je mets donc ton numéro sur liste noire.\n\nBonne continuation");
+});
+
+test('accepts the personal default invitation without event or party-size tokens', async () => {
+  const repository = new TestRepository({
+    settings: {
+      ...completedSettings,
+      invitationMessageTemplate:
+        "Je t’ai ajouté à la liste. À l’entrée, montre-moi le QR code ou donne-moi ton numéro : {entryNumber}.",
+      blockExplanationMessageTemplate: fr.onboarding.defaultBlockExplanationTemplate,
+    },
+  });
+  const view = render(
+    <AppServicesProvider initialize={async () => repository}>
+      <MessageSettingsScreen />
+    </AppServicesProvider>,
+  );
+
+  await waitFor(() => field(view, "Message d'invitation"));
+  fireEvent.press(view.getByRole('button', { name: 'Enregistrer les messages' }));
+
+  expect(view.queryByText('Ajoutez le jeton {eventName}.')).toBeNull();
+  expect(view.queryByText('Ajoutez le jeton {partySize}.')).toBeNull();
+  expect(await view.findByText('Messages enregistrés.')).toBeTruthy();
 });

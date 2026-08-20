@@ -104,6 +104,7 @@ interface RegistrationRow {
   display_name: string | null;
   shared_contact_name: string | null;
   additional_guests: number;
+  arrival_time: string | null;
   qr_token: string;
   created_at: string;
   updated_at: string;
@@ -180,6 +181,7 @@ function mapRegistration(row: RegistrationRow): RegistrationRecord {
     displayName: row.display_name,
     sharedContactName: row.shared_contact_name,
     additionalGuests: row.additional_guests,
+    arrivalTime: row.arrival_time,
     qrToken: row.qr_token,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -243,7 +245,7 @@ const EVENT_COLUMNS = `
 
 const REGISTRATION_COLUMNS = `
   id, event_id, entry_number, phone_e164, display_name, shared_contact_name,
-  additional_guests, qr_token, created_at, updated_at
+  additional_guests, arrival_time, qr_token, created_at, updated_at
 `;
 
 const ATTENDANCE_COLUMNS = 'registration_id, checked_in_at, method';
@@ -334,8 +336,8 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
           await transaction.runAsync(
             `INSERT INTO registrations (
               id, event_id, entry_number, phone_e164, display_name,
-              shared_contact_name, additional_guests, qr_token, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              shared_contact_name, additional_guests, arrival_time, qr_token, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               input.id,
               input.eventId,
@@ -344,6 +346,7 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
               input.displayName,
               input.sharedContactName,
               input.additionalGuests,
+              input.arrivalTime,
               input.qrToken,
               input.createdAt,
               input.updatedAt,
@@ -389,13 +392,14 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
             await transaction.runAsync(
               `UPDATE registrations SET
                 phone_e164 = ?, display_name = ?, shared_contact_name = ?,
-                additional_guests = ?, qr_token = ?, updated_at = ?
+                additional_guests = ?, arrival_time = ?, qr_token = ?, updated_at = ?
               WHERE id = ?`,
               [
                 input.phoneE164,
                 input.displayName,
                 input.sharedContactName,
                 input.additionalGuests,
+                input.arrivalTime,
                 input.qrToken,
                 input.updatedAt,
                 input.id,
@@ -692,6 +696,12 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
               display_name TEXT,
               shared_contact_name TEXT,
               additional_guests INTEGER NOT NULL CHECK (additional_guests >= 0),
+              arrival_time TEXT CHECK (
+                arrival_time IS NULL OR (
+                  arrival_time GLOB '[0-2][0-9]:[0-5][0-9]'
+                  AND substr(arrival_time, 1, 2) BETWEEN '00' AND '23'
+                )
+              ),
               qr_token TEXT NOT NULL UNIQUE,
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL,
@@ -732,8 +742,8 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
             await transaction.runAsync(
               `INSERT INTO partyplanner_restore_registrations (
                 id, event_id, entry_number, phone_e164, display_name,
-                shared_contact_name, additional_guests, qr_token, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                shared_contact_name, additional_guests, arrival_time, qr_token, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
               [
                 item.id,
                 item.eventId,
@@ -742,6 +752,7 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
                 item.displayName,
                 item.sharedContactName,
                 item.additionalGuests,
+                item.arrivalTime,
                 item.qrToken,
                 item.createdAt,
                 item.updatedAt,
@@ -805,11 +816,11 @@ export function createPartyPlannerRepository(database: SqlDatabase): PartyPlanne
 
             INSERT INTO registrations (
               id, event_id, entry_number, phone_e164, display_name,
-              shared_contact_name, additional_guests, qr_token, created_at, updated_at
+              shared_contact_name, additional_guests, arrival_time, qr_token, created_at, updated_at
             )
             SELECT
               id, event_id, entry_number, phone_e164, display_name,
-              shared_contact_name, additional_guests, qr_token, created_at, updated_at
+              shared_contact_name, additional_guests, arrival_time, qr_token, created_at, updated_at
             FROM partyplanner_restore_registrations;
 
             INSERT INTO attendance (registration_id, checked_in_at, method)

@@ -123,7 +123,7 @@ test('keeps the saved registration when the initial invitation share is cancelle
   });
   const view = renderDetails(repository);
 
-  expect(await view.findByText('Fête du quartier')).toBeTruthy();
+  expect(await view.findByText('Entrée n° 14')).toBeTruthy();
   await waitFor(() => expect(shareInvitation).toHaveBeenCalledTimes(1));
 
   expect(repository.registrations).toContain(registration);
@@ -145,7 +145,7 @@ test('uses the persisted invitation template for the actual automatic share', as
 
   const view = renderDetails(repository);
 
-  await view.findByText('Fête du quartier');
+  await view.findByText('Entrée n° 14');
   await waitFor(() => expect(shareInvitation).toHaveBeenCalledWith({
     imageUri: 'file:///cache/invitation.png',
     message: 'Bienvenue à Fête du quartier. Code 14. Groupe 3.',
@@ -160,13 +160,13 @@ test('consumes automatic sharing so remounting the route does not replay it', as
   });
   const firstView = renderDetails(repository);
 
-  await firstView.findByText('Fête du quartier');
+  await firstView.findByText('Entrée n° 14');
   await waitFor(() => expect(shareInvitation).toHaveBeenCalledTimes(1));
   expect(mockSetParams).toHaveBeenCalledWith({ autoShare: undefined });
   firstView.unmount();
 
   const secondView = renderDetails(repository);
-  await secondView.findByText('Fête du quartier');
+  await secondView.findByText('Entrée n° 14');
   await waitFor(() => expect(shareInvitation).toHaveBeenCalledTimes(1));
 });
 
@@ -227,7 +227,7 @@ test('reloads current event and party data before resending', async () => {
     imageUri: 'file:///cache/invitation.png',
     message: 'Invitation Soirée mise à jour 14 3',
   }));
-  expect(await view.findByText('Soirée mise à jour')).toBeTruthy();
+  expect(view.queryByText('Soirée mise à jour')).toBeNull();
   expect(view.getByText('3 personnes')).toBeTruthy();
 });
 
@@ -240,7 +240,7 @@ test('opens the one-line text fallback when invitation capture fails', async () 
   });
   const view = renderDetails(repository);
 
-  expect(await view.findByText('Fête du quartier')).toBeTruthy();
+  expect(await view.findByText('Entrée n° 14')).toBeTruthy();
   fireEvent.press(view.getByRole('button', { name: 'Renvoyer l’invitation' }));
 
   await waitFor(() => expect(shareInvitationText).toHaveBeenCalledWith(
@@ -263,7 +263,7 @@ test('reports an inline error only when capture and text fallback both fail', as
   });
   const view = renderDetails(repository);
 
-  expect(await view.findByText('Fête du quartier')).toBeTruthy();
+  expect(await view.findByText('Entrée n° 14')).toBeTruthy();
   fireEvent.press(view.getByRole('button', { name: 'Renvoyer l’invitation' }));
 
   expect(await view.findByText(
@@ -282,7 +282,7 @@ test('revalidates invalid and duplicate phones before an edit', async () => {
   });
   const view = renderDetails(repository);
 
-  await view.findByText('Fête du quartier');
+  await view.findByText('Entrée n° 14');
   fireEvent.changeText(field(view, 'Téléphone'), 'numéro incorrect');
   fireEvent.press(view.getByRole('button', { name: 'Enregistrer les modifications' }));
   expect(await view.findByText('Saisissez un numéro de téléphone valide.')).toBeTruthy();
@@ -310,7 +310,7 @@ test('rechecks blocklist and capacity while preserving entry and QR identity', a
   });
   const view = renderDetails(repository);
 
-  await view.findByText('Fête du quartier');
+  await view.findByText('Entrée n° 14');
   fireEvent.changeText(field(view, 'Nom facultatif'), 'Camille corrigée');
   fireEvent.changeText(field(view, 'Invités supplémentaires'), '2');
   fireEvent.press(view.getByRole('button', { name: 'Enregistrer les modifications' }));
@@ -483,7 +483,7 @@ test('confirms registration removal before deleting it', async () => {
   });
   const view = renderDetails(repository);
 
-  await view.findByText('Fête du quartier');
+  await view.findByText('Entrée n° 14');
   fireEvent.press(view.getByRole('button', { name: 'Supprimer l’inscription' }));
   expect(Alert.alert).toHaveBeenCalledWith(
     'Supprimer l’inscription ?',

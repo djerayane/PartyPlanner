@@ -98,13 +98,16 @@ test('selects only no-shows and counts one phone for an accompanied registration
   expect(view.queryByRole('checkbox', { name: 'Bloquer Alice' })).toBeNull();
   expect(view.getByText('4 personnes')).toBeTruthy();
   expect(first.props.accessibilityState).toEqual({ checked: false });
+  expect(view.queryAllByText('✓')).toHaveLength(0);
 
   fireEvent.press(first);
+  expect(view.getAllByText('✓')).toHaveLength(1);
   expect(view.getByRole('button', {
     name: "Bloquer 1 numéro et clôturer l'événement",
   })).toBeTruthy();
 
   fireEvent.press(view.getByRole('checkbox', { name: 'Sélectionner tous les absents' }));
+  expect(view.getAllByText('✓')).toHaveLength(3);
   expect(view.getByRole('button', {
     name: "Bloquer 2 numéros et clôturer l'événement",
   })).toBeTruthy();

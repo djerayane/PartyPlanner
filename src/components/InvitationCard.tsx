@@ -14,18 +14,16 @@ interface InvitationCardProps {
 }
 
 export const InvitationCard = forwardRef<View, InvitationCardProps>(
-  function InvitationCard({ event, registration }, ref) {
+  function InvitationCard({ registration }, ref) {
     const partySize = formatInvitationPartySize(registration);
     return (
       <View
         accessible
-        accessibilityLabel={`Invitation pour ${event.name}. Entrée n° ${registration.entryNumber}. ${partySize}. Code QR.`}
+        accessibilityLabel={`Entrée n° ${registration.entryNumber}. ${partySize}. Code QR.`}
         accessibilityRole="image"
         collapsable={false}
         ref={ref}
         style={styles.card}>
-        <Text style={styles.eyebrow}>PARTYPLANNER</Text>
-        <Text style={styles.eventName}>{event.name}</Text>
         <View style={styles.qrPanel}>
           <QRCode
             backgroundColor="#FFFFFF"
@@ -54,18 +52,6 @@ const styles = StyleSheet.create({
     paddingVertical: 32,
     maxWidth: 320,
     width: '100%',
-  },
-  eyebrow: {
-    color: '#5B3FD1',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 1.6,
-  },
-  eventName: {
-    color: '#17171C',
-    fontSize: 26,
-    fontWeight: '800',
-    textAlign: 'center',
   },
   qrPanel: {
     backgroundColor: '#FFFFFF',

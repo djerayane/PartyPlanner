@@ -21,6 +21,7 @@ export interface RegistrationRecord {
   displayName: string | null;
   sharedContactName: string | null;
   additionalGuests: number;
+  arrivalTime: string | null;
   qrToken: string;
   createdAt: string;
   updatedAt: string;
@@ -35,6 +36,7 @@ export type UpdateRegistrationInput = Pick<
   | 'displayName'
   | 'sharedContactName'
   | 'additionalGuests'
+  | 'arrivalTime'
   | 'qrToken'
   | 'updatedAt'
 >;

@@ -156,7 +156,7 @@ function field(view: ReturnType<typeof render>, label: string) {
   return input;
 }
 
-test('retries a database write without clearing any registration field', async () => {
+test('retries a database write without clearing the registration details', async () => {
   const repository = new RetryRegistrationRepository({
     events: [makeEvent()],
     settings: { ...completedSettings, contactLookupEnabled: false },
@@ -172,22 +172,21 @@ test('retries a database write without clearing any registration field', async (
 
   await view.findByText('Téléphone');
   fireEvent.changeText(field(view, 'Téléphone'), '06 12 34 56 78');
-  fireEvent.changeText(field(view, 'Nom facultatif'), 'Camille');
-  fireEvent.changeText(field(view, 'Invités supplémentaires'), '2');
+  fireEvent.press(view.getByRole('button', { name: 'Ajouter une personne au groupe' }));
+  fireEvent.press(view.getByRole('button', { name: 'Ajouter une personne au groupe' }));
   fireEvent.press(view.getByRole('button', { name: 'Ajouter l’invité' }));
 
   expect(await view.findByRole('alert')).toHaveTextContent(
     /Impossible d’ajouter cet invité\./,
   );
   expect(field(view, 'Téléphone').props.value).toBe('06 12 34 56 78');
-  expect(field(view, 'Nom facultatif').props.value).toBe('Camille');
-  expect(field(view, 'Invités supplémentaires').props.value).toBe('2');
+  expect(view.getByText('3 personnes au total')).toBeTruthy();
 
   fireEvent.press(view.getByRole('button', { name: 'Réessayer l’ajout' }));
   await waitFor(() => expect(repository.registrations).toHaveLength(1));
   expect(repository.registrations[0]).toMatchObject({
     additionalGuests: 2,
-    displayName: 'Camille',
+    displayName: null,
     phoneE164: '+33612345678',
   });
 });
@@ -251,7 +250,7 @@ test('keeps a failed invitation share recoverable through resend', async () => {
     </AppServicesProvider>,
   );
 
-  await view.findByText('Fête du quartier');
+  await view.findByText('Entrée n° 14');
   fireEvent.press(view.getByRole('button', { name: 'Renvoyer l’invitation' }));
   expect(await view.findByRole('alert')).toHaveTextContent(
     /Impossible de partager l’invitation\./,

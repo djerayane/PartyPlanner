@@ -1,4 +1,4 @@
-import { Check, CaretRight, User } from 'phosphor-react-native';
+import { Check, CaretRight, Clock, User } from 'phosphor-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { resolveGuestLabel } from '@/contacts/contactDirectory';
@@ -23,12 +23,15 @@ export function GuestRow({
   const partySize = registration.additionalGuests + 1;
   const attendanceLabel = attendance ? 'Arrivé' : 'Absent';
   const phone = label.secondary ?? label.primary;
+  const arrivalHint = registration.arrivalTime
+    ? `Arrivée prévue à ${registration.arrivalTime}. `
+    : '';
 
   return (
     <Pressable
       accessibilityHint={`Entrée n° ${registration.entryNumber}. ${partySize} ${
         partySize === 1 ? 'personne' : 'personnes'
-      }. ${attendanceLabel}. Téléphone : ${phone}.`}
+      }. ${arrivalHint}${attendanceLabel}. Téléphone : ${phone}.`}
       accessibilityLabel={`Voir l’inscription de ${label.primary}`}
       accessibilityRole="button"
       onPress={onPress}
@@ -61,6 +64,14 @@ export function GuestRow({
         {label.secondary ? (
           <Text selectable style={[styles.secondary, { color: theme.textMuted }]}>{label.secondary}</Text>
         ) : null}
+        {registration.arrivalTime ? (
+          <View
+            accessibilityLabel={`Arrivée prévue à ${registration.arrivalTime}`}
+            style={[styles.arrival, { backgroundColor: theme.accentSoft }]}>
+            <Clock color={theme.accent} size={17} weight="bold" />
+            <Text style={[styles.arrivalTime, { color: theme.accent }]}>{registration.arrivalTime}</Text>
+          </View>
+        ) : null}
         <Text selectable style={[styles.partySize, { color: theme.text }]}>{partySize} {partySize === 1 ? 'personne' : 'personnes'}</Text>
         <Text style={[styles.openLabel, { color: theme.accent }]}>Voir l’inscription</Text>
       </View>
@@ -72,6 +83,8 @@ export function GuestRow({
 const styles = StyleSheet.create({
   attendance: { fontSize: 14, fontWeight: '700' },
   attendanceGroup: { alignItems: 'center', flexDirection: 'row', gap: 4 },
+  arrival: { alignItems: 'center', alignSelf: 'flex-start', borderRadius: 10, flexDirection: 'row', gap: 5, paddingHorizontal: 9, paddingVertical: 5 },
+  arrivalTime: { fontSize: 16, fontVariant: ['tabular-nums'], fontWeight: '900' },
   avatar: { alignItems: 'center', borderRadius: 16, height: 52, justifyContent: 'center', width: 52 },
   content: { flex: 1, gap: 4 },
   entry: { fontSize: 14, fontVariant: ['tabular-nums'], fontWeight: '600' },

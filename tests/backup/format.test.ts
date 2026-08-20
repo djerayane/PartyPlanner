@@ -119,6 +119,28 @@ describe('backup format v1', () => {
     });
   });
 
+  test('preserves a valid arrival time and rejects malformed times', () => {
+    const valid = dataFixture();
+    valid.registrations[0].arrivalTime = '19:45';
+
+    const envelope = parseBackup(JSON.stringify({
+      format: 'partyplanner-backup',
+      version: 1,
+      createdAt,
+      data: valid,
+    }));
+    expect(envelope.data.registrations.find((item) => item.id === 'registration-2')?.arrivalTime)
+      .toBe('19:45');
+
+    valid.registrations[0].arrivalTime = '25:70';
+    expect(() => parseBackup(JSON.stringify({
+      format: 'partyplanner-backup',
+      version: 1,
+      createdAt,
+      data: valid,
+    }))).toThrow('BACKUP_INVALID');
+  });
+
   test('leaves repository data unchanged when restore validation fails', async () => {
     const repository = new TestRepository({ events: [makeEvent()] });
     const before = await repository.exportBackupData();

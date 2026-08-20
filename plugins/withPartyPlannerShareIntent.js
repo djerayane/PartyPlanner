@@ -1,15 +1,36 @@
 const { AndroidConfig, withAndroidManifest } = require('@expo/config-plugins');
 
 const SHARE_MIME_TYPES = ['text/plain', 'text/x-vcard', 'text/vcard'];
+const SHARE_RECEIVER_ACTIVITY = 'expo.modules.partyplannershare.ShareReceiverActivity';
 
 function applyShareIntentFilter(androidManifest) {
   const mainActivity = AndroidConfig.Manifest.getMainActivityOrThrow(androidManifest);
   const existingFilters = mainActivity['intent-filter'] ?? [];
-  mainActivity.$['android:exported'] = 'true';
-  mainActivity['intent-filter'] = [
-    ...existingFilters.filter((filter) => !isPartyPlannerShareFilter(filter)),
+  mainActivity['intent-filter'] = existingFilters.filter(
+    (filter) => !isPartyPlannerShareFilter(filter),
+  );
+
+  const application = androidManifest.manifest.application[0];
+  const activities = application.activity ?? [];
+  const existingReceiver = activities.find(
+    (activity) => activity.$?.['android:name'] === SHARE_RECEIVER_ACTIVITY,
+  );
+  const receiver = existingReceiver ?? { $: {} };
+  receiver.$ = {
+    ...receiver.$,
+    'android:name': SHARE_RECEIVER_ACTIVITY,
+    'android:excludeFromRecents': 'true',
+    'android:exported': 'true',
+    'android:noHistory': 'true',
+    'android:theme': '@android:style/Theme.Translucent.NoTitleBar',
+  };
+  receiver['intent-filter'] = [
+    ...(receiver['intent-filter'] ?? []).filter(
+      (filter) => !isPartyPlannerShareFilter(filter),
+    ),
     createShareIntentFilter(),
   ];
+  application.activity = existingReceiver ? activities : [...activities, receiver];
   return androidManifest;
 }
 

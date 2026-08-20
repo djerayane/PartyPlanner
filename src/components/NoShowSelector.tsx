@@ -21,7 +21,9 @@ function Checkmark({ checked }: { checked: boolean }) {
       borderColor: checked ? theme.accent : theme.border,
       borderRadius: theme.radii.control / 2,
     }]}>
-      <Text style={{ color: checked ? theme.onAccent : 'transparent', fontWeight: '800' }}>✓</Text>
+      {checked ? (
+        <Text style={{ color: theme.onAccent, fontWeight: '800' }}>✓</Text>
+      ) : null}
     </View>
   );
 }

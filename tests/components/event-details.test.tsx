@@ -58,6 +58,7 @@ function makeDirectory(resolveByPhone: ContactDirectory['resolveByPhone']): Cont
 test('shows people totals, labeled actions, filter counts, and contact-aware guest rows', async () => {
   const arrived = makeRegistration(1, 2);
   arrived.phoneE164 = '+33612345678';
+  arrived.arrivalTime = '19:45';
   const absent = makeRegistration(2);
   absent.phoneE164 = '+33687654321';
   const repository = new TestRepository({
@@ -91,10 +92,11 @@ test('shows people totals, labeled actions, filter counts, and contact-aware gue
   expect(view.getByText('3 personnes')).toBeTruthy();
   expect(view.getByText('Arrivé')).toBeTruthy();
   expect(view.getByText('Absent')).toBeTruthy();
+  expect(view.getByText('19:45')).toBeTruthy();
 
   const guestRow = view.getByRole('button', { name: 'Voir l’inscription de Camille Martin' });
   expect(guestRow.props.accessibilityHint).toBe(
-    'Entrée n° 1. 3 personnes. Arrivé. Téléphone : 06 12 34 56 78.',
+    'Entrée n° 1. 3 personnes. Arrivée prévue à 19:45. Arrivé. Téléphone : 06 12 34 56 78.',
   );
   fireEvent.press(guestRow);
   expect(mockPush).toHaveBeenCalledWith('/registrations/registration-1');

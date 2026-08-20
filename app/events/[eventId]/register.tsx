@@ -1,12 +1,14 @@
 import type { Href } from 'expo-router';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { CalendarBlank, Minus, Phone, Plus, UserCircle } from 'phosphor-react-native';
 
 import { BlockedPhoneWarning } from '@/components/BlockedPhoneWarning';
 import { CapacityWarning } from '@/components/CapacityWarning';
 import { AppButton } from '@/components/AppButton';
 import { AppTextField } from '@/components/AppTextField';
+import { ArrivalTimeField } from '@/components/ArrivalTimeField';
 import { Screen } from '@/components/Screen';
 import { createExpoContactDirectory } from '@/contacts/contactDirectory';
 import { fr } from '@/copy/fr';
@@ -15,7 +17,7 @@ import { evaluateRegistration } from '@/domain/registration';
 import { refreshAppData, useAppServices } from '@/state/appServices';
 import { useAppTheme } from '@/theme/tokens';
 
-type FieldErrors = Partial<Record<'phone' | 'additionalGuests', string>>;
+type FieldErrors = Partial<Record<'phone', string>>;
 type Warning =
   | { kind: 'blocked'; explanation: string | null; overrides: Overrides }
   | { kind: 'capacity'; capacity: number; proposedPeople: number; overrides: Overrides };
@@ -38,8 +40,10 @@ export default function RegisterGuestScreen() {
   const mountedRef = useRef(true);
   const contactRequestRef = useRef(0);
   const [phone, setPhone] = useState(params.sharedPhone ?? '');
-  const [displayName, setDisplayName] = useState('');
-  const [additionalGuests, setAdditionalGuests] = useState('0');
+  const [additionalGuests, setAdditionalGuests] = useState(0);
+  const [arrivalTime, setArrivalTime] = useState<string | null>(null);
+  const [eventName, setEventName] = useState<string | null>(null);
+  const [eventStartsAt, setEventStartsAt] = useState<Date | null>(null);
   const [contactName, setContactName] = useState<string | null>(null);
   const [contactsDenied, setContactsDenied] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -60,6 +64,20 @@ export default function RegisterGuestScreen() {
       contactRequestRef.current += 1;
     };
   }, []);
+
+  useEffect(() => {
+    if (!services.repository) return;
+    let active = true;
+    void services.repository.getEvent(params.eventId).then((event) => {
+      if (active) {
+        setEventName(event?.name ?? null);
+        setEventStartsAt(event ? new Date(event.startsAt) : null);
+      }
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [params.eventId, services.repository]);
 
   const resolveContact = useCallback(async () => {
     const request = ++contactRequestRef.current;
@@ -111,15 +129,6 @@ export default function RegisterGuestScreen() {
       nextErrors.phone = 'Saisissez un numéro de téléphone valide.';
     }
 
-    const additionalValue = additionalGuests.trim();
-    const parsedAdditionalGuests = Number(additionalValue);
-    if (
-      !/^\d+$/.test(additionalValue)
-      || !Number.isSafeInteger(parsedAdditionalGuests)
-    ) {
-      nextErrors.additionalGuests = 'Saisissez un nombre entier positif ou nul.';
-    }
-
     setErrors(nextErrors);
     setSubmitError(false);
     if (
@@ -149,7 +158,7 @@ export default function RegisterGuestScreen() {
         0,
       );
       const decision = evaluateRegistration(
-        { additionalGuests: parsedAdditionalGuests, blockOverride, capacityOverride },
+        { additionalGuests, blockOverride, capacityOverride },
         {
           currentPeople,
           capacity: event.capacity,
@@ -194,9 +203,10 @@ export default function RegisterGuestScreen() {
         id: services.createId(),
         eventId: event.id,
         phoneE164: normalizedPhone.e164,
-        displayName: displayName.trim() || null,
+        displayName: null,
         sharedContactName: params.sharedName?.trim() || null,
-        additionalGuests: parsedAdditionalGuests,
+        additionalGuests,
+        arrivalTime,
         qrToken: services.createId(),
         createdAt: timestamp,
         updatedAt: timestamp,
@@ -259,29 +269,57 @@ export default function RegisterGuestScreen() {
     );
   }
 
+  const recognizedName = contactName ?? params.sharedName?.trim() ?? null;
+  const partySize = additionalGuests + 1;
+
   return (
     <Screen scroll style={styles.form}>
-      <AppTextField
-        autoFocus={params.focusPhone === '1'}
-        autoComplete="tel"
-        keyboardType="phone-pad"
-        label="Téléphone"
-        onChangeText={setPhone}
-        value={phone}
-      />
+      <View style={styles.intro}>
+        <Text style={[styles.eyebrow, { color: theme.accent }]}>NOUVELLE INVITATION</Text>
+        <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>Ajouter un invité</Text>
+        {eventName ? (
+          <View style={[styles.eventContext, { backgroundColor: theme.accentSoft }]}>
+            <CalendarBlank color={theme.accent} size={20} weight="duotone" />
+            <Text style={[styles.eventName, { color: theme.text }]}>{eventName}</Text>
+          </View>
+        ) : null}
+      </View>
+
+      <View style={[styles.section, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+        <View style={styles.sectionHeading}>
+          <View style={[styles.sectionIcon, { backgroundColor: theme.surfaceMuted }]}>
+            <Phone color={theme.accent} size={22} weight="duotone" />
+          </View>
+          <View style={styles.sectionCopy}>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>Coordonnées</Text>
+            <Text style={[styles.sectionHint, { color: theme.textMuted }]}>Le numéro servira pour l’invitation et l’arrivée.</Text>
+          </View>
+        </View>
+        <AppTextField
+          autoFocus={params.focusPhone === '1'}
+          autoComplete="tel"
+          keyboardType="phone-pad"
+          label="Téléphone"
+          onChangeText={setPhone}
+          placeholder="06 12 34 56 78"
+          textContentType="telephoneNumber"
+          value={phone}
+        />
       {errors.phone ? (
         <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>{errors.phone}</Text>
       ) : null}
-      <AppTextField
-        autoCapitalize="words"
-        label="Nom facultatif"
-        onChangeText={setDisplayName}
-        value={displayName}
-      />
-      {contactName ? (
-        <Text selectable style={{ color: theme.textMuted }}>
-          Nom du contact Android : {contactName}
-        </Text>
+      {recognizedName ? (
+        <View
+          accessibilityLabel={`Contact reconnu : ${recognizedName}`}
+          style={[styles.contactCard, { backgroundColor: theme.accentSoft }]}>
+          <View style={[styles.contactAvatar, { backgroundColor: theme.accent }]}>
+            <UserCircle color={theme.onAccent} size={28} weight="fill" />
+          </View>
+          <View style={styles.contactCopy}>
+            <Text style={[styles.contactLabel, { color: theme.accent }]}>Contact reconnu</Text>
+            <Text style={[styles.contactName, { color: theme.text }]}>{recognizedName}</Text>
+          </View>
+        </View>
       ) : null}
       {contactsDenied ? (
         <View style={styles.inlineState}>
@@ -294,15 +332,63 @@ export default function RegisterGuestScreen() {
           />
         </View>
       ) : null}
-      <AppTextField
-        keyboardType="number-pad"
-        label="Invités supplémentaires"
-        onChangeText={setAdditionalGuests}
-        value={additionalGuests}
-      />
-      {errors.additionalGuests ? (
-        <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>{errors.additionalGuests}</Text>
-      ) : null}
+      </View>
+
+      <View style={[styles.section, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+        <View style={styles.partyHeader}>
+          <View style={styles.sectionCopy}>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>Taille du groupe</Text>
+            <Text style={[styles.sectionHint, { color: theme.textMuted }]}>Combien de personnes entreront avec cette invitation ?</Text>
+          </View>
+          <Text style={[styles.partyTotal, { color: theme.accent }]}>
+            {partySize} {partySize === 1 ? 'personne au total' : 'personnes au total'}
+          </Text>
+        </View>
+        <View style={[styles.stepper, { backgroundColor: theme.surfaceMuted }]}>
+          <Pressable
+            accessibilityLabel="Retirer une personne du groupe"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: additionalGuests === 0 }}
+            disabled={additionalGuests === 0}
+            hitSlop={8}
+            onPress={() => setAdditionalGuests((current) => Math.max(0, current - 1))}
+            style={({ pressed }) => [styles.stepperButton, {
+              backgroundColor: theme.surface,
+              opacity: additionalGuests === 0 ? 0.35 : pressed ? 0.7 : 1,
+            }]}>
+            <Minus color={theme.text} size={24} weight="bold" />
+          </Pressable>
+          <View accessibilityLabel={`${partySize} personnes dans le groupe`} style={styles.stepperValue}>
+            <Text style={[styles.stepperNumber, { color: theme.text }]}>{partySize}</Text>
+            <Text style={[styles.stepperCaption, { color: theme.textMuted }]}>au total</Text>
+          </View>
+          <Pressable
+            accessibilityLabel="Ajouter une personne au groupe"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: additionalGuests >= 99 }}
+            disabled={additionalGuests >= 99}
+            hitSlop={8}
+            onPress={() => setAdditionalGuests((current) => Math.min(99, current + 1))}
+            style={({ pressed }) => [styles.stepperButton, {
+              backgroundColor: theme.accent,
+              opacity: additionalGuests >= 99 ? 0.35 : pressed ? 0.8 : 1,
+            }]}>
+            <Plus color={theme.onAccent} size={24} weight="bold" />
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={[styles.section, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+        <View style={styles.sectionCopy}>
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>Arrivée prévue</Text>
+          <Text style={[styles.sectionHint, { color: theme.textMuted }]}>Facultatif. Cette heure sera visible directement dans la liste des invités.</Text>
+        </View>
+        <ArrivalTimeField
+          defaultTime={eventStartsAt ?? new Date()}
+          onChange={setArrivalTime}
+          value={arrivalTime}
+        />
+      </View>
       {submitError ? (
         <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>
           Impossible d’ajouter cet invité. Réessayez.
@@ -321,7 +407,30 @@ export default function RegisterGuestScreen() {
 }
 
 const styles = StyleSheet.create({
-  form: { gap: 16 },
+  contactAvatar: { alignItems: 'center', borderRadius: 18, height: 48, justifyContent: 'center', width: 48 },
+  contactCard: { alignItems: 'center', borderRadius: 18, flexDirection: 'row', gap: 13, padding: 14 },
+  contactCopy: { flex: 1, gap: 2 },
+  contactLabel: { fontSize: 12, fontWeight: '800', letterSpacing: 0.5, textTransform: 'uppercase' },
+  contactName: { fontSize: 19, fontWeight: '800' },
+  eventContext: { alignItems: 'center', alignSelf: 'flex-start', borderRadius: 12, flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingVertical: 9 },
+  eventName: { fontSize: 15, fontWeight: '700' },
+  eyebrow: { fontSize: 12, fontWeight: '900', letterSpacing: 1.4 },
+  form: { gap: 18 },
+  intro: { gap: 9 },
   inlineState: { gap: 10 },
+  partyHeader: { gap: 10 },
+  partyTotal: { fontSize: 16, fontWeight: '800' },
+  section: { borderRadius: 22, borderWidth: 1, gap: 18, padding: 18 },
+  sectionCopy: { flex: 1, gap: 3 },
+  sectionHeading: { alignItems: 'center', flexDirection: 'row', gap: 12 },
+  sectionHint: { fontSize: 14, lineHeight: 20 },
+  sectionIcon: { alignItems: 'center', borderRadius: 14, height: 44, justifyContent: 'center', width: 44 },
+  sectionTitle: { fontSize: 19, fontWeight: '800' },
+  stepper: { alignItems: 'center', borderRadius: 20, flexDirection: 'row', justifyContent: 'space-between', padding: 8 },
+  stepperButton: { alignItems: 'center', borderRadius: 16, height: 56, justifyContent: 'center', width: 64 },
+  stepperCaption: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
+  stepperNumber: { fontSize: 30, fontVariant: ['tabular-nums'], fontWeight: '900', lineHeight: 34 },
+  stepperValue: { alignItems: 'center', minWidth: 92 },
+  title: { fontSize: 30, fontWeight: '900', letterSpacing: -0.6 },
   warning: { justifyContent: 'center' },
 });

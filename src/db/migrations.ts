@@ -1,6 +1,6 @@
 import type { SqlDatabase } from './client';
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const MIGRATION_1 = `
   CREATE TABLE events (
@@ -180,6 +180,16 @@ const MIGRATION_4 = `
     ));
 `;
 
+const MIGRATION_5 = `
+  ALTER TABLE registrations ADD COLUMN arrival_time TEXT
+    CHECK (
+      arrival_time IS NULL OR (
+        arrival_time GLOB '[0-2][0-9]:[0-5][0-9]'
+        AND substr(arrival_time, 1, 2) BETWEEN '00' AND '23'
+      )
+    );
+`;
+
 interface MetadataRow {
   value: string;
 }
@@ -239,6 +249,17 @@ export async function migrateDatabase(database: SqlDatabase): Promise<void> {
   if (currentVersion < 4) {
     await database.withExclusiveTransactionAsync(async (transaction) => {
       await transaction.execAsync(MIGRATION_4);
+      await transaction.runAsync(
+        'UPDATE metadata SET value = ? WHERE key = ?',
+        ['4', 'schema_version'],
+      );
+    });
+    currentVersion = 4;
+  }
+
+  if (currentVersion < 5) {
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      await transaction.execAsync(MIGRATION_5);
       await transaction.runAsync(
         'UPDATE metadata SET value = ? WHERE key = ?',
         [String(SCHEMA_VERSION), 'schema_version'],

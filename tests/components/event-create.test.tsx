@@ -41,13 +41,14 @@ function field(view: ReturnType<typeof render>, label: string) {
 }
 
 function selectDateTime(view: ReturnType<typeof render>, value = new Date(2026, 8, 12, 18, 30)) {
-  fireEvent.press(view.getByRole('button', { name: 'Choisir la date et l’heure' }));
+  fireEvent.press(view.getByRole('button', { name: 'Choisir la date' }));
   fireEvent(
     view.getByTestId('date-picker'),
     'valueChange',
     { nativeEvent: { timestamp: 0, utcOffset: 0 } },
     value,
   );
+  fireEvent.press(view.getByRole('button', { name: 'Choisir l’heure' }));
   fireEvent(
     view.getByTestId('time-picker'),
     'valueChange',
@@ -56,23 +57,26 @@ function selectDateTime(view: ReturnType<typeof render>, value = new Date(2026, 
   );
 }
 
-it('labels every event field and accepts a blank capacity', async () => {
+it('groups event details and defaults to an unlimited capacity', async () => {
   const repository = new TestRepository();
   const view = renderForm(repository);
 
   await view.findByText("Nom de l'événement");
+  expect(field(view, "Nom de l'événement").props.placeholder).toBe('Party');
+  expect(view.queryByLabelText('Lieu facultatif')).toBeNull();
   fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
   selectDateTime(view);
-  fireEvent.changeText(field(view, 'Lieu facultatif'), 'Place du village');
-  expect(field(view, 'Capacité maximale facultative').props.accessibilityLabel).toBe(
-    'Capacité maximale facultative',
-  );
+  expect(view.getByText('Les essentiels')).toBeTruthy();
+  expect(view.getByText('Date et heure')).toBeTruthy();
+  expect(view.getByText('Nombre de participants')).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Sans limite' })).toBeTruthy();
+  expect(view.queryByLabelText('Capacité maximale')).toBeNull();
   fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
 
   await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/events/event-42'));
   expect(repository.events[0]).toMatchObject({
     name: 'Bal populaire',
-    location: 'Place du village',
+    location: null,
     capacity: null,
   });
 });
@@ -99,11 +103,12 @@ it.each(['0', '-2', '2,5', '9007199254740992'])(
   await view.findByText("Nom de l'événement");
   fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
   selectDateTime(view);
-  fireEvent.changeText(field(view, 'Capacité maximale facultative'), capacity);
+  fireEvent.press(view.getByRole('button', { name: 'Capacité limitée' }));
+  fireEvent.changeText(field(view, 'Capacité maximale'), capacity);
   fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
 
   expect(view.getByText('Saisissez un nombre entier supérieur à zéro.')).toBeTruthy();
-  expect(field(view, 'Capacité maximale facultative').props.value).toBe(capacity);
+  expect(field(view, 'Capacité maximale').props.value).toBe(capacity);
   expect(mockReplace).not.toHaveBeenCalled();
   },
 );
@@ -118,7 +123,8 @@ it.each([
   await view.findByText("Nom de l'événement");
   fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
   selectDateTime(view);
-  fireEvent.changeText(field(view, 'Capacité maximale facultative'), capacity);
+  fireEvent.press(view.getByRole('button', { name: 'Capacité limitée' }));
+  fireEvent.changeText(field(view, 'Capacité maximale'), capacity);
   fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
 
   await waitFor(() => expect(repository.events).toHaveLength(1));
@@ -133,13 +139,13 @@ it('keeps all input values when persistence fails', async () => {
   await view.findByText("Nom de l'événement");
   fireEvent.changeText(field(view, "Nom de l'événement"), 'Soirée des voisins');
   selectDateTime(view, new Date(2026, 9, 1, 19, 0));
-  fireEvent.changeText(field(view, 'Lieu facultatif'), 'Cour intérieure');
-  fireEvent.changeText(field(view, 'Capacité maximale facultative'), '24');
+  fireEvent.press(view.getByRole('button', { name: 'Capacité limitée' }));
+  fireEvent.changeText(field(view, 'Capacité maximale'), '24');
   fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
 
   expect(await view.findByText("Impossible de créer l'événement. Réessayez." )).toBeTruthy();
   expect(field(view, "Nom de l'événement").props.value).toBe('Soirée des voisins');
-  expect(field(view, 'Capacité maximale facultative').props.value).toBe('24');
+  expect(field(view, 'Capacité maximale').props.value).toBe('24');
   expect(mockReplace).not.toHaveBeenCalled();
 
   repository.createEventError = null;
@@ -147,7 +153,25 @@ it('keeps all input values when persistence fails', async () => {
   await waitFor(() => expect(repository.events).toHaveLength(1));
   expect(repository.events[0]).toMatchObject({
     capacity: 24,
-    location: 'Cour intérieure',
+    location: null,
     name: 'Soirée des voisins',
   });
+});
+
+it('offers capacity presets and ignores a retained limit when switched back to unlimited', async () => {
+  const repository = new TestRepository();
+  const view = renderForm(repository);
+
+  await view.findByText("Nom de l'événement");
+  fireEvent.changeText(field(view, "Nom de l'événement"), 'Bal populaire');
+  fireEvent.press(view.getByRole('button', { name: 'Capacité limitée' }));
+  fireEvent.press(view.getByRole('button', { name: '50 personnes' }));
+  expect(field(view, 'Capacité maximale').props.value).toBe('50');
+
+  fireEvent.press(view.getByRole('button', { name: 'Sans limite' }));
+  expect(view.queryByLabelText('Capacité maximale')).toBeNull();
+  fireEvent.press(view.getByRole('button', { name: "Créer l'événement" }));
+
+  await waitFor(() => expect(repository.events).toHaveLength(1));
+  expect(repository.events[0].capacity).toBeNull();
 });

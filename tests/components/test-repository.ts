@@ -441,6 +441,7 @@ export function makeRegistration(
     displayName: null,
     sharedContactName: null,
     additionalGuests,
+    arrivalTime: null,
     qrToken: `token-${entryNumber}`,
     createdAt: '2026-08-17T12:00:00.000Z',
     updatedAt: '2026-08-17T12:00:00.000Z',

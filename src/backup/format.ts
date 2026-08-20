@@ -87,6 +87,13 @@ function phone(value: unknown, path: string): string {
   return result;
 }
 
+function nullableTime(value: unknown, path: string): string | null {
+  if (value === null || value === undefined) return null;
+  const result = string(value, path);
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(result)) invalid(path);
+  return result;
+}
+
 function array(value: unknown, path: string): unknown[] {
   if (!Array.isArray(value)) invalid(path);
   return value;
@@ -128,6 +135,7 @@ function registration(value: unknown, index: number): RegistrationRecord {
     displayName: nullableString(input.displayName, `${path}.displayName`),
     sharedContactName: nullableString(input.sharedContactName, `${path}.sharedContactName`),
     additionalGuests: integer(input.additionalGuests, `${path}.additionalGuests`, 0),
+    arrivalTime: nullableTime(input.arrivalTime, `${path}.arrivalTime`),
     qrToken: string(input.qrToken, `${path}.qrToken`),
     createdAt: dateString(input.createdAt, `${path}.createdAt`),
     updatedAt: dateString(input.updatedAt, `${path}.updatedAt`),

@@ -210,6 +210,7 @@ const baseInput: CreateRegistrationInput = {
   displayName: 'Alice',
   sharedContactName: null,
   additionalGuests: 0,
+  arrivalTime: null,
   qrToken: 'qr-token-1',
   createdAt: '2026-08-17T10:05:00.000Z',
   updatedAt: '2026-08-17T10:05:00.000Z',
@@ -498,6 +499,7 @@ describe('PartyPlannerRepository transactions', () => {
         displayName: 'Alice Martin',
         sharedContactName: 'Alice M.',
         additionalGuests: 2,
+        arrivalTime: '19:45',
         qrToken: 'qr-token-updated',
         updatedAt: '2026-08-18T09:00:00.000Z',
       }),
@@ -507,6 +509,7 @@ describe('PartyPlannerRepository transactions', () => {
       displayName: 'Alice Martin',
       sharedContactName: 'Alice M.',
       additionalGuests: 2,
+      arrivalTime: '19:45',
       qrToken: 'qr-token-updated',
       updatedAt: '2026-08-18T09:00:00.000Z',
     });
@@ -517,6 +520,7 @@ describe('PartyPlannerRepository transactions', () => {
         displayName: 'Alice Martin',
         sharedContactName: 'Alice M.',
         additionalGuests: 2,
+        arrivalTime: '19:45',
         qrToken: 'qr-token-updated',
         updatedAt: '2026-08-18T09:00:00.000Z',
       },
@@ -530,6 +534,7 @@ describe('PartyPlannerRepository transactions', () => {
       displayName: 'Alice Martin',
       sharedContactName: 'Alice M.',
       additionalGuests: 2,
+      arrivalTime: '19:45',
       qrToken: 'qr-token-updated',
       updatedAt: '2026-08-18T09:00:00.000Z',
     });
@@ -547,6 +552,7 @@ describe('PartyPlannerRepository transactions', () => {
         displayName: 'Alice',
         sharedContactName: null,
         additionalGuests: 0,
+        arrivalTime: null,
         qrToken: baseInput.qrToken,
         updatedAt: '2026-08-18T09:00:00.000Z',
       }),
@@ -564,6 +570,7 @@ describe('PartyPlannerRepository transactions', () => {
         displayName: null,
         sharedContactName: null,
         additionalGuests: 0,
+        arrivalTime: null,
         qrToken: 'missing-qr',
         updatedAt: '2026-08-18T09:00:00.000Z',
       }),
@@ -948,6 +955,7 @@ describe('PartyPlannerRepository transactions', () => {
       DROP TRIGGER backup_blocked_phones_update;
       DROP TRIGGER backup_blocked_phones_delete;
       DROP TRIGGER backup_user_settings_update;
+      ALTER TABLE registrations DROP COLUMN arrival_time;
       ALTER TABLE settings DROP COLUMN backup_connection_state;
       ALTER TABLE settings DROP COLUMN backup_remote_revision;
       ALTER TABLE settings DROP COLUMN backup_remote_file_id;

@@ -25,20 +25,30 @@ function manifest() {
 }
 
 function shareFilters(androidManifest: ReturnType<typeof manifest>) {
-  const filters = androidManifest.manifest.application[0].activity[0]['intent-filter'];
-  return filters.filter((filter) => filter.action?.some(
-    (action) => action.$['android:name'] === 'android.intent.action.SEND',
-  ));
+  return androidManifest.manifest.application[0].activity.flatMap(
+    (activity) => (activity['intent-filter'] ?? []).filter((filter) => filter.action?.some(
+      (action) => action.$['android:name'] === 'android.intent.action.SEND',
+    )),
+  );
 }
 
 describe('withPartyPlannerShareIntent', () => {
-  test('adds one exported SEND filter for plain text and both vCard MIME types', () => {
+  test('adds the SEND filter to a dedicated receiver instead of the React host activity', () => {
     const androidManifest = manifest();
 
     applyShareIntentFilter(androidManifest);
 
-    const mainActivity = androidManifest.manifest.application[0].activity[0];
-    expect(mainActivity.$['android:exported']).toBe('true');
+    const activities = androidManifest.manifest.application[0].activity;
+    const mainActivity = activities[0];
+    expect(mainActivity['intent-filter']).toHaveLength(1);
+    expect(mainActivity.$['android:exported']).toBe('false');
+    expect(activities[1].$).toMatchObject({
+      'android:name': 'expo.modules.partyplannershare.ShareReceiverActivity',
+      'android:excludeFromRecents': 'true',
+      'android:exported': 'true',
+      'android:noHistory': 'true',
+      'android:theme': '@android:style/Theme.Translucent.NoTitleBar',
+    });
     expect(shareFilters(androidManifest)).toEqual([{
       action: [{ $: { 'android:name': 'android.intent.action.SEND' } }],
       category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
@@ -57,6 +67,7 @@ describe('withPartyPlannerShareIntent', () => {
     applyShareIntentFilter(androidManifest);
 
     expect(shareFilters(androidManifest)).toHaveLength(1);
-    expect(androidManifest.manifest.application[0].activity[0]['intent-filter']).toHaveLength(2);
+    expect(androidManifest.manifest.application[0].activity).toHaveLength(2);
+    expect(androidManifest.manifest.application[0].activity[0]['intent-filter']).toHaveLength(1);
   });
 });

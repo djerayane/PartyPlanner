@@ -1,6 +1,6 @@
 import { DateTimePicker } from '@expo/ui/community/datetime-picker';
 import { useState } from 'react';
-import { CalendarBlank } from 'phosphor-react-native';
+import { CalendarBlank, Clock } from 'phosphor-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { fr } from '@/copy/fr';
@@ -15,10 +15,8 @@ interface EventDateTimeFieldProps {
 
 type PickerStage = 'date' | 'time' | null;
 
-const formatter = new Intl.DateTimeFormat('fr-FR', {
-  dateStyle: 'long',
-  timeStyle: 'short',
-});
+const dateFormatter = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long' });
+const timeFormatter = new Intl.DateTimeFormat('fr-FR', { timeStyle: 'short' });
 
 export function EventDateTimeField({
   value,
@@ -28,7 +26,6 @@ export function EventDateTimeField({
 }: EventDateTimeFieldProps) {
   const theme = useAppTheme();
   const [stage, setStage] = useState<PickerStage>(null);
-  const [draft, setDraft] = useState(value);
 
   const chooseDate = (_event: unknown, selected: Date) => {
     const next = new Date(
@@ -38,15 +35,15 @@ export function EventDateTimeField({
       value.getHours(),
       value.getMinutes(),
     );
-    setDraft(next);
-    setStage('time');
+    setStage(null);
+    onChange(next);
   };
 
   const chooseTime = (_event: unknown, selected: Date) => {
     const next = new Date(
-      draft.getFullYear(),
-      draft.getMonth(),
-      draft.getDate(),
+      value.getFullYear(),
+      value.getMonth(),
+      value.getDate(),
       selected.getHours(),
       selected.getMinutes(),
     );
@@ -56,25 +53,42 @@ export function EventDateTimeField({
 
   return (
     <View style={styles.container}>
-      <Text style={[styles.label, { color: theme.text }]}>{fr.eventForm.dateTime}</Text>
-      <Pressable
-        accessibilityLabel={fr.eventForm.chooseDateTime}
-        accessibilityRole="button"
-        accessibilityValue={{ text: formatter.format(value) }}
-        onPress={() => {
-          setDraft(value);
-          setStage('date');
-        }}
-        style={({ pressed }) => [styles.control, {
-          backgroundColor: theme.surface,
-          borderColor: error ? theme.danger : theme.border,
-          borderRadius: theme.radii.control,
-          minHeight: theme.controlHeight,
-          opacity: pressed ? 0.82 : 1,
-        }]}>
-        <CalendarBlank color={theme.accent} size={24} weight="duotone" />
-        <Text style={[styles.value, { color: theme.text }]}>{formatter.format(value)}</Text>
-      </Pressable>
+      <View style={styles.controls}>
+        <Pressable
+          accessibilityLabel="Choisir la date"
+          accessibilityRole="button"
+          accessibilityValue={{ text: dateFormatter.format(value) }}
+          onPress={() => setStage('date')}
+          style={({ pressed }) => [styles.control, {
+            backgroundColor: theme.surfaceMuted,
+            borderColor: error ? theme.danger : theme.border,
+            borderRadius: theme.radii.control,
+            opacity: pressed ? 0.82 : 1,
+          }]}>
+          <CalendarBlank color={theme.accent} size={23} weight="duotone" />
+          <View style={styles.copy}>
+            <Text style={[styles.label, { color: theme.textMuted }]}>Date</Text>
+            <Text numberOfLines={2} style={[styles.value, { color: theme.text }]}>{dateFormatter.format(value)}</Text>
+          </View>
+        </Pressable>
+        <Pressable
+          accessibilityLabel="Choisir l’heure"
+          accessibilityRole="button"
+          accessibilityValue={{ text: timeFormatter.format(value) }}
+          onPress={() => setStage('time')}
+          style={({ pressed }) => [styles.control, styles.timeControl, {
+            backgroundColor: theme.surfaceMuted,
+            borderColor: error ? theme.danger : theme.border,
+            borderRadius: theme.radii.control,
+            opacity: pressed ? 0.82 : 1,
+          }]}>
+          <Clock color={theme.accent} size={23} weight="duotone" />
+          <View style={styles.copy}>
+            <Text style={[styles.label, { color: theme.textMuted }]}>Heure</Text>
+            <Text style={[styles.value, { color: theme.text }]}>{timeFormatter.format(value)}</Text>
+          </View>
+        </Pressable>
+      </View>
       {error ? (
         <Text accessibilityRole="alert" selectable style={{ color: theme.danger }}>
           {error}
@@ -88,8 +102,8 @@ export function EventDateTimeField({
           negativeButton={{ label: fr.common.cancel }}
           onDismiss={() => setStage(null)}
           onValueChange={chooseDate}
-          positiveButton={{ label: fr.common.continue }}
-          value={draft}
+          positiveButton={{ label: fr.common.confirm }}
+          value={value}
         />
       ) : null}
       {stage === 'time' ? (
@@ -101,7 +115,7 @@ export function EventDateTimeField({
           onDismiss={() => setStage(null)}
           onValueChange={chooseTime}
           positiveButton={{ label: fr.common.confirm }}
-          value={draft}
+          value={value}
         />
       ) : null}
     </View>
@@ -110,14 +124,19 @@ export function EventDateTimeField({
 
 const styles = StyleSheet.create({
   container: { gap: 8 },
+  controls: { flexDirection: 'row', gap: 10 },
   control: {
     alignItems: 'center',
     borderWidth: 1.5,
+    flex: 1,
     flexDirection: 'row',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    gap: 10,
+    minHeight: 82,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
   },
-  label: { fontSize: 15, fontWeight: '700' },
-  value: { flex: 1, fontSize: 17, fontWeight: '700' },
+  copy: { flex: 1, gap: 3 },
+  label: { fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
+  timeControl: { flex: 0.72 },
+  value: { fontSize: 16, fontWeight: '800' },
 });

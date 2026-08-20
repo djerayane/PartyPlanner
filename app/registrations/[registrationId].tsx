@@ -323,6 +323,7 @@ export default function RegistrationDetailsScreen() {
       const phoneChanged = normalizedPhone.e164 !== data.registration.phoneE164;
       const updated = await repository.updateRegistration({
         additionalGuests: parsedAdditionalGuests,
+        arrivalTime: data.registration.arrivalTime,
         displayName: displayName.trim() || null,
         id: data.registration.id,
         phoneE164: normalizedPhone.e164,

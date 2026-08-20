@@ -36,6 +36,13 @@ jest.mock('@/contacts/contactDirectory', () => ({
   createExpoContactDirectory: jest.fn(),
 }));
 
+jest.mock('@expo/ui/community/datetime-picker', () => ({
+  DateTimePicker: ({ mode, ...props }: { mode: string }) => jest.requireActual('react').createElement(
+    `date-time-picker-${mode}`,
+    props,
+  ),
+}));
+
 class RegistrationRepository extends TestRepository {
   createRegistrationCalls = 0;
   createRegistrationError: unknown = null;
@@ -86,6 +93,12 @@ function field(view: ReturnType<typeof render>, label: string) {
   return input;
 }
 
+function addGuests(view: ReturnType<typeof render>, count: number) {
+  for (let index = 0; index < count; index += 1) {
+    fireEvent.press(view.getByRole('button', { name: 'Ajouter une personne au groupe' }));
+  }
+}
+
 function makeRepository(input: ConstructorParameters<typeof RegistrationRepository>[0] = {}) {
   return new RegistrationRepository({
     events: [makeEvent()],
@@ -104,11 +117,11 @@ it('keeps shared values editable and registers by phone after contact permission
   const view = renderForm(repository);
 
   await view.findByText('Téléphone');
+  expect(await view.findByText('Fête du quartier')).toBeTruthy();
   expect(field(view, 'Téléphone').props.value).toBe('06 12 34 56 78');
-  expect(field(view, 'Nom facultatif').props.value).toBe('');
-  expect(field(view, 'Invités supplémentaires').props.accessibilityLabel).toBe(
-    'Invités supplémentaires',
-  );
+  expect(view.queryByLabelText('Nom facultatif')).toBeNull();
+  expect(view.getByText('Camille partagée')).toBeTruthy();
+  expect(view.getByText('1 personne au total')).toBeTruthy();
 
   fireEvent.press(view.getByRole('button', { name: 'Ajouter l’invité' }));
 
@@ -123,6 +136,23 @@ it('keeps shared values editable and registers by phone after contact permission
     pathname: '/registrations/[registrationId]',
     params: { autoShare: '1', registrationId: 'generated-1' },
   });
+});
+
+it('optionally saves the chosen arrival time with the registration', async () => {
+  const repository = makeRepository();
+  const view = renderForm(repository);
+
+  await view.findByText('Téléphone');
+  fireEvent.changeText(field(view, 'Téléphone'), '06 12 34 56 78');
+  expect(view.getByText('Non définie')).toBeTruthy();
+
+  fireEvent.press(view.getByRole('button', { name: 'Définir une heure d’arrivée' }));
+  fireEvent(view.UNSAFE_getByType('date-time-picker-time' as never), 'valueChange', undefined, new Date(2026, 8, 12, 19, 45));
+  expect(view.getByText('19:45')).toBeTruthy();
+
+  fireEvent.press(view.getByRole('button', { name: 'Ajouter l’invité' }));
+  await waitFor(() => expect(repository.registrations).toHaveLength(1));
+  expect(repository.registrations[0].arrivalTime).toBe('19:45');
 });
 
 it('opens the existing registration when the normalized phone is a duplicate', async () => {
@@ -157,7 +187,6 @@ it('requires separate block and capacity confirmations before creation', async (
 
   await view.findByText('Téléphone');
   fireEvent.changeText(field(view, 'Téléphone'), '06 12 34 56 78');
-  fireEvent.changeText(field(view, 'Nom facultatif'), 'Camille');
   fireEvent.press(view.getByRole('button', { name: 'Ajouter l’invité' }));
 
   expect(await view.findByText('Absence non signalée')).toBeTruthy();
@@ -171,7 +200,7 @@ it('requires separate block and capacity confirmations before creation', async (
   fireEvent.press(view.getByRole('button', { name: 'Ajouter quand même' }));
 
   await waitFor(() => expect(repository.createRegistrationCalls).toBe(1));
-  expect(repository.registrations.at(-1)?.displayName).toBe('Camille');
+  expect(repository.registrations.at(-1)?.displayName).toBeNull();
 });
 
 it('does not grant a block override when capacity was the only confirmed warning', async () => {
@@ -225,19 +254,19 @@ it('ignores an older contact lookup that resolves after the current phone lookup
   await act(async () => {
     secondLookup.resolve('Nom actuel');
   });
-  expect(await view.findByText('Nom du contact Android : Nom actuel')).toBeTruthy();
+  expect(await view.findByText('Nom actuel')).toBeTruthy();
 
   await act(async () => {
     firstLookup.resolve('Ancien nom');
   });
 
   await waitFor(() => {
-    expect(view.queryByText('Nom du contact Android : Ancien nom')).toBeNull();
-    expect(view.getByText('Nom du contact Android : Nom actuel')).toBeTruthy();
+    expect(view.queryByText('Ancien nom')).toBeNull();
+    expect(view.getByText('Nom actuel')).toBeTruthy();
   });
 });
 
-it('returns from a capacity warning without clearing the form', async () => {
+it('returns from a capacity warning without clearing the phone or party size', async () => {
   const repository = makeRepository({
     events: [makeEvent({ capacity: 0 })],
   });
@@ -245,8 +274,7 @@ it('returns from a capacity warning without clearing the form', async () => {
 
   await view.findByText('Téléphone');
   fireEvent.changeText(field(view, 'Téléphone'), '06 12 34 56 78');
-  fireEvent.changeText(field(view, 'Nom facultatif'), 'Camille');
-  fireEvent.changeText(field(view, 'Invités supplémentaires'), '2');
+  addGuests(view, 2);
   fireEvent.press(view.getByRole('button', { name: 'Ajouter l’invité' }));
 
   expect(await view.findByText(
@@ -255,24 +283,50 @@ it('returns from a capacity warning without clearing the form', async () => {
   fireEvent.press(view.getByRole('button', { name: 'Revenir' }));
 
   expect(field(view, 'Téléphone').props.value).toBe('06 12 34 56 78');
-  expect(field(view, 'Nom facultatif').props.value).toBe('Camille');
-  expect(field(view, 'Invités supplémentaires').props.value).toBe('2');
+  expect(view.getByText('3 personnes au total')).toBeTruthy();
   expect(repository.createRegistrationCalls).toBe(0);
 });
 
-it('preserves every field after a registration write error', async () => {
+it('preserves the phone and party size after a registration write error', async () => {
   const repository = makeRepository();
   repository.createRegistrationError = new Error('database unavailable');
   const view = renderForm(repository);
 
   await view.findByText('Téléphone');
   fireEvent.changeText(field(view, 'Téléphone'), '06 12 34 56 78');
-  fireEvent.changeText(field(view, 'Nom facultatif'), 'Camille');
-  fireEvent.changeText(field(view, 'Invités supplémentaires'), '2');
+  addGuests(view, 2);
   fireEvent.press(view.getByRole('button', { name: 'Ajouter l’invité' }));
 
   expect(await view.findByText('Impossible d’ajouter cet invité. Réessayez.')).toBeTruthy();
   expect(field(view, 'Téléphone').props.value).toBe('06 12 34 56 78');
-  expect(field(view, 'Nom facultatif').props.value).toBe('Camille');
-  expect(field(view, 'Invités supplémentaires').props.value).toBe('2');
+  expect(view.getByText('3 personnes au total')).toBeTruthy();
+});
+
+it('shows a resolved contact as read-only identity and adjusts party size with a stepper', async () => {
+  jest.mocked(createExpoContactDirectory).mockReturnValue({
+    getPermission: async () => 'granted',
+    refresh: jest.fn(),
+    requestAccess: async () => 'granted',
+    resolveByPhone: async () => 'Camille Dupont',
+  });
+  const repository = makeRepository();
+  const view = renderForm(repository);
+
+  await view.findByText('Téléphone');
+  fireEvent.changeText(field(view, 'Téléphone'), '06 12 34 56 78');
+  expect(await view.findByText('Camille Dupont')).toBeTruthy();
+  expect(view.getByText('Contact reconnu')).toBeTruthy();
+  expect(view.queryByLabelText('Nom facultatif')).toBeNull();
+
+  addGuests(view, 2);
+  expect(view.getByText('3 personnes au total')).toBeTruthy();
+  fireEvent.press(view.getByRole('button', { name: 'Retirer une personne du groupe' }));
+  expect(view.getByText('2 personnes au total')).toBeTruthy();
+
+  fireEvent.press(view.getByRole('button', { name: 'Ajouter l’invité' }));
+  await waitFor(() => expect(repository.registrations).toHaveLength(1));
+  expect(repository.registrations[0]).toMatchObject({
+    additionalGuests: 1,
+    displayName: null,
+  });
 });
